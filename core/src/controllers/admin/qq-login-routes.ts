@@ -24,9 +24,10 @@ function sendError(res: Response, error: any, fallback: string): void {
 function mountQqLoginRoutes(app: Application, ctx: AdminContext): void {
     app.use('/api/qq-login', createAuthRequired(ctx));
 
-    app.post('/api/qq-login/tasks', async (_req: Request, res: Response) => {
+    app.post('/api/qq-login/tasks', async (req: Request, res: Response) => {
         try {
-            const task = await createLoginTask();
+            const refresh = req.body?.refresh === true;
+            const task = await createLoginTask(refresh);
             res.json({ ok: true, data: publicTask(task) });
         }
         catch (error: any) {

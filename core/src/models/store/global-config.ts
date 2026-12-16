@@ -1,4 +1,4 @@
-import type { GlobalConfig, LoginSettings, OfflineReminder, SystemConfig, UIConfig } from '../../types/config';
+import type { GlobalConfig, LogReminder, LoginSettings, OfflineReminder, SystemConfig, UIConfig } from '../../types/config';
 export {};
 
 const { DEFAULT_CLIENT_VERSION, DEFAULT_WX_CLIENT_VERSION, DEFAULT_TIME_ZONE, normalizeTimeZone, resolveClientVersionUpdatedAt } = require('../../config/config');
@@ -9,6 +9,7 @@ const sharedState = require('./shared-state');
 const {
     PUSHOO_CHANNELS,
     DEFAULT_OFFLINE_REMINDER,
+    DEFAULT_LOG_REMINDER,
     DEFAULT_LOGIN_SETTINGS,
     globalConfig,
     normalizeAccountConfig,
@@ -65,6 +66,35 @@ function normalizeOfflineReminder(input: unknown): OfflineReminder {
     };
 }
 
+function normalizeLogReminder(input: unknown): LogReminder {
+    const src: Record<string, any> = (input && typeof input === 'object') ? input as Record<string, any> : {};
+    const rawChannel = (src.channel !== undefined && src.channel !== null)
+        ? String(src.channel).trim().toLowerCase()
+        : '';
+    const channel = PUSHOO_CHANNELS.has(rawChannel)
+        ? rawChannel
+        : DEFAULT_LOG_REMINDER.channel;
+    const text = (v: unknown, fallback: string) => (v !== undefined && v !== null ? String(v).trim() : fallback);
+    let smtpPort = Number.parseInt(src.smtpPort, 10);
+    if (!Number.isFinite(smtpPort) || smtpPort < 1 || smtpPort > 65535) {
+        smtpPort = DEFAULT_LOG_REMINDER.smtpPort;
+    }
+    return {
+        enabled: src.enabled === true,
+        channel,
+        endpoint: text(src.endpoint, DEFAULT_LOG_REMINDER.endpoint),
+        token: text(src.token, DEFAULT_LOG_REMINDER.token),
+        secret: text(src.secret, DEFAULT_LOG_REMINDER.secret),
+        title: text(src.title, DEFAULT_LOG_REMINDER.title),
+        smtpHost: text(src.smtpHost, DEFAULT_LOG_REMINDER.smtpHost),
+        smtpPort,
+        smtpUser: text(src.smtpUser, DEFAULT_LOG_REMINDER.smtpUser),
+        smtpPass: text(src.smtpPass, DEFAULT_LOG_REMINDER.smtpPass),
+        senderName: text(src.senderName, DEFAULT_LOG_REMINDER.senderName),
+        recipientEmail: text(src.recipientEmail, DEFAULT_LOG_REMINDER.recipientEmail),
+    };
+}
+
 function saveGlobalConfig(changes: Partial<GlobalConfig> = {}): void {
     const next = { ...globalConfig, ...changes };
     const fallback = normalizeAccountConfig(next.defaultAccountConfig, DEFAULT_ACCOUNT_CONFIG);
@@ -91,11 +121,22 @@ function getOfflineReminder(): OfflineReminder {
     return normalizeOfflineReminder(globalConfig.offlineReminder);
 }
 
+function hasLocalNapCatToken(): boolean {
+    const tokenFile = process.env.NAPCAT_TOKEN_FILE || '/app/napcat-auth/token';
+    try {
+        return Boolean(require('node:fs').readFileSync(tokenFile, 'utf8').trim());
+    } catch {
+        return Boolean(String(process.env.NAPCAT_TOKEN || '').trim());
+    }
+}
+
 function normalizeLoginSettings(input: unknown): LoginSettings {
     const src: Record<string, any> = (input && typeof input === 'object') ? input as Record<string, any> : {};
+    const napCatMode = src.napCatMode === 'gateway' ? 'gateway' : 'napcat';
     return {
         wechatQrLogin: typeof src.wechatQrLogin === 'boolean' ? src.wechatQrLogin : DEFAULT_LOGIN_SETTINGS.wechatQrLogin,
         qqQrLogin: typeof src.qqQrLogin === 'boolean' ? src.qqQrLogin : DEFAULT_LOGIN_SETTINGS.qqQrLogin,
+        napCatMode,
         napCatEndpoint: typeof src.napCatEndpoint === 'string' ? src.napCatEndpoint.trim() : DEFAULT_LOGIN_SETTINGS.napCatEndpoint,
         napCatSignature: typeof src.napCatSignature === 'string' ? src.napCatSignature.trim() : DEFAULT_LOGIN_SETTINGS.napCatSignature,
         wxKickoutRelogin: normalizeWxKickoutRelogin(src.wxKickoutRelogin),
@@ -116,8 +157,16 @@ function setLoginSettings(cfg: Partial<LoginSettings> | undefined): LoginSetting
         merged.wxKickoutRelogin = { ...current.wxKickoutRelogin, ...cfg.wxKickoutRelogin };
     }
     const next = normalizeLoginSettings(merged);
-    if (next.qqQrLogin && (!next.napCatEndpoint || !next.napCatSignature)) {
-        throw new Error('开启 QQ 扫码登录前，请配置 NapCat 接口地址和接口签名');
+    if (next.qqQrLogin) {
+        const endpoint = next.napCatEndpoint || (next.napCatMode === 'napcat' ? String(process.env.NAPCAT_WEBUI_URL || '').trim() : '');
+        const token = next.napCatSignature || (next.napCatMode === 'napcat' && hasLocalNapCatToken() ? 'local-token' : '');
+        if (!endpoint || !token) {
+            throw new Error(
+                next.napCatMode === 'gateway'
+                    ? '开启 QQ 扫码登录前，请配置 NapCat 网关地址和接口签名'
+                    : '开启 QQ 扫码登录前，请配置 NapCat WebUI 地址和访问 Token（或挂载共享 Token 文件）',
+            );
+        }
     }
     saveGlobalConfig({ loginSettings: next });
     return getLoginSettings();
@@ -128,6 +177,17 @@ function setOfflineReminder(cfg: Partial<OfflineReminder> | undefined): OfflineR
     const next = normalizeOfflineReminder({ ...current, ...(cfg || {}) });
     saveGlobalConfig({ offlineReminder: next });
     return getOfflineReminder();
+}
+
+function getLogReminder(): LogReminder {
+    return normalizeLogReminder(globalConfig.logReminder);
+}
+
+function setLogReminder(cfg: Partial<LogReminder> | undefined): LogReminder {
+    const current = normalizeLogReminder(globalConfig.logReminder);
+    const next = normalizeLogReminder({ ...current, ...(cfg || {}) });
+    saveGlobalConfig({ logReminder: next });
+    return getLogReminder();
 }
 
 function getSystemConfig(): SystemConfig | null {
@@ -199,6 +259,7 @@ const { loadGlobalConfig } = sharedState;
 loadGlobalConfig();
 // Apply offlineReminder normalization after load
 globalConfig.offlineReminder = normalizeOfflineReminder(globalConfig.offlineReminder);
+globalConfig.logReminder = normalizeLogReminder(globalConfig.logReminder);
 globalConfig.loginSettings = normalizeLoginSettings(globalConfig.loginSettings);
 if (sharedState.systemConfigMigrated && !process.env.FARM_ACCOUNT_ID) {
     saveGlobalConfig();
@@ -213,6 +274,8 @@ module.exports = {
     setLoginSettings,
     getOfflineReminder,
     setOfflineReminder,
+    getLogReminder,
+    setLogReminder,
     getSystemConfig,
     setSystemConfig,
 };

@@ -25,7 +25,7 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         land_upgrade: true,
         friend: true,
         friend_auto_accept: true,
-        friend_help_exp_limit: true,
+        friend_help_exp_limit: false,
         friend_steal: true,
         friend_help: true,
         friend_bad: true,
@@ -59,7 +59,7 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         fertilizer_multi_season: true,
         fertilizer_land_types: [...DEFAULT_FERTILIZER_LAND_TYPES],
         fertilizer_smart_seconds: 300,
-        skip_own_weed_bug: true,
+        skip_own_weed_bug: false,
         // 默认跟随一键务农清掉黄金虫/足球/乌云：这三类只有农场主自己能清，留着会一直占着地块。
         golden_bug_clear: true,
         // 放黄金虫会消耗背包道具，默认关，由用户主动开启并自行设定保留数量。

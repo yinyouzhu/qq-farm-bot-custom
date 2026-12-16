@@ -33,12 +33,15 @@ export function useUserSettings(showAlert: (message: string, type?: AlertType) =
 
   const offlineSaving = ref(false)
   const offlineTesting = ref(false)
+  const logReminderSaving = ref(false)
+  const logReminderTesting = ref(false)
 
   const localOffline = ref({
     channel: 'smtp',
     reloginUrlMode: 'none',
     endpoint: '',
     token: '',
+    secret: '',
     title: '',
     msg: '',
     offlineDeleteSec: 0,
@@ -49,6 +52,21 @@ export function useUserSettings(showAlert: (message: string, type?: AlertType) =
     senderName: '',
     recipientEmail: '',
     emailContent: '',
+  })
+
+  const localLogReminder = ref({
+    enabled: false,
+    channel: 'webhook',
+    endpoint: '',
+    token: '',
+    secret: '',
+    title: '运行日志提醒',
+    smtpHost: '',
+    smtpPort: 465,
+    smtpUser: '',
+    smtpPass: '',
+    senderName: '',
+    recipientEmail: '',
   })
 
   const channelOptions = [
@@ -96,6 +114,9 @@ export function useUserSettings(showAlert: (message: string, type?: AlertType) =
     if (settings.value?.offlineReminder) {
       localOffline.value = JSON.parse(JSON.stringify(settings.value.offlineReminder))
     }
+    if (settings.value?.logReminder) {
+      localLogReminder.value = JSON.parse(JSON.stringify(settings.value.logReminder))
+    }
   }
 
   watch(settings, () => {
@@ -139,10 +160,49 @@ export function useUserSettings(showAlert: (message: string, type?: AlertType) =
     }
   }
 
+  async function handleSaveLogReminder() {
+    logReminderSaving.value = true
+    try {
+      const res = await settingStore.saveLogReminderConfig(localLogReminder.value)
+      if (res.ok) {
+        showAlert('日志提醒设置已保存', 'primary')
+      }
+      else {
+        showAlert(`保存失败: ${res.error || '未知错误'}`, 'danger')
+      }
+    }
+    finally {
+      logReminderSaving.value = false
+    }
+  }
+
+  async function handleTestLogReminder() {
+    logReminderTesting.value = true
+    try {
+      const { data } = await api.post('/api/settings/log-reminder/test', localLogReminder.value)
+      if (data?.ok) {
+        showAlert('日志测试消息发送成功', 'primary')
+      }
+      else {
+        showAlert(`测试失败: ${data?.error || '未知错误'}`, 'danger')
+      }
+    }
+    catch (e: any) {
+      const msg = e?.response?.data?.error || e?.message || '请求失败'
+      showAlert(`测试失败: ${msg}`, 'danger')
+    }
+    finally {
+      logReminderTesting.value = false
+    }
+  }
+
   return {
     offlineSaving,
     offlineTesting,
     localOffline,
+    logReminderSaving,
+    logReminderTesting,
+    localLogReminder,
     channelOptions,
     reloginUrlModeOptions,
     currentChannelDocUrl,
@@ -150,5 +210,7 @@ export function useUserSettings(showAlert: (message: string, type?: AlertType) =
     syncLocalOfflineSettings,
     handleSaveOffline,
     handleTestOffline,
+    handleSaveLogReminder,
+    handleTestLogReminder,
   }
 }

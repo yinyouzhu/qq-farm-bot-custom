@@ -8,6 +8,8 @@ const axios = require('axios').default;
 const pushoo = require('pushoo').default;
 
 const DINGTALK_WEBHOOK_PREFIX = 'https://oapi.dingtalk.com/robot/send?access_token=';
+const FEISHU_WEBHOOK_V1_PREFIX = 'https://open.feishu.cn/open-apis/bot/hook/';
+const FEISHU_WEBHOOK_V2_PREFIX = 'https://open.feishu.cn/open-apis/bot/v2/hook/';
 const MEOW_DEFAULT_BASE_URL = 'https://api.chuckfang.com';
 
 function assertRequiredText(name: string, value: any): string {
@@ -72,6 +74,69 @@ async function sendDingTalkMessage(payload: any): Promise<any> {
             content: `${title}\n${content}`,
         },
     });
+    return response.data;
+}
+
+function createFeishuSign(secretInput: any, timestampSecInput: any): string {
+    const secret = assertRequiredText('飞书签名密钥', secretInput);
+    const timestamp = Math.trunc(Number(timestampSecInput));
+    if (!Number.isFinite(timestamp) || timestamp <= 0) {
+        throw new Error('飞书加签时间戳无效');
+    }
+    return crypto
+        .createHmac('sha256', `${timestamp}\n${secret}`)
+        .digest('base64');
+}
+
+function buildFeishuWebhook(endpointInput: any, tokenInput: any): string {
+    const endpoint = String(endpointInput || '').trim();
+    const token = String(tokenInput || '').trim();
+    const credential = assertRequiredText('飞书 Webhook 地址或 Token', endpoint || token);
+    const rawUrl = /^https?:\/\//i.test(credential)
+        ? credential
+        : `${FEISHU_WEBHOOK_V2_PREFIX}${encodeURIComponent(credential)}`;
+
+    let url: URL;
+    try {
+        url = new URL(rawUrl);
+    } catch {
+        throw new Error('飞书 Webhook 地址格式无效');
+    }
+    const isOfficialWebhook = url.protocol === 'https:'
+        && url.hostname.toLowerCase() === 'open.feishu.cn'
+        && (url.pathname.startsWith('/open-apis/bot/v2/hook/') || url.pathname.startsWith('/open-apis/bot/hook/'));
+    if (!isOfficialWebhook) {
+        throw new Error('飞书 Webhook 地址格式无效');
+    }
+    return url.toString();
+}
+
+async function sendFeishuMessage(payload: any): Promise<any> {
+    const url = buildFeishuWebhook(payload.endpoint, payload.token);
+    const title = assertRequiredText('title', payload.title);
+    const content = assertRequiredText('content', payload.content);
+    const secret = String(payload.secret || '').trim();
+
+    if (url.startsWith(FEISHU_WEBHOOK_V1_PREFIX)) {
+        const response = await axios.post(url, {
+            title,
+            text: content,
+        });
+        return response.data;
+    }
+
+    const body: Record<string, any> = {
+        msg_type: 'text',
+        content: {
+            text: `${title}\n${content}`,
+        },
+    };
+    if (secret) {
+        const timestamp = Math.floor(Date.now() / 1000);
+        body.timestamp = String(timestamp);
+        body.sign = createFeishuSign(secret, timestamp);
+    }
+    const response = await axios.post(url, body);
     return response.data;
 }
 
@@ -143,7 +208,7 @@ async function sendPushooMessage(payload: any = {}): Promise<{ ok: boolean; code
     const endpoint: string = String(payload.endpoint || '').trim();
     const rawToken: string = String(payload.token || '').trim();
     const secret: string = String(payload.secret || '').trim();
-    const token: string = channel === 'webhook' || channel === 'dingtalk'
+    const token: string = channel === 'webhook' || channel === 'dingtalk' || channel === 'feishu'
         ? rawToken
         : assertRequiredText('token', rawToken);
     const title: string = assertRequiredText('title', payload.title);
@@ -161,9 +226,11 @@ async function sendPushooMessage(payload: any = {}): Promise<{ ok: boolean; code
 
     const result: any = channel === 'dingtalk'
         ? await sendDingTalkMessage({ endpoint, token, secret, title, content })
-        : channel === 'meow'
-            ? await sendMeowMessage({ endpoint, token, title, content })
-            : await pushoo(channel, request);
+        : channel === 'feishu'
+            ? await sendFeishuMessage({ endpoint, token, secret, title, content })
+            : channel === 'meow'
+                ? await sendMeowMessage({ endpoint, token, title, content })
+                : await pushoo(channel, request);
 
     const raw: any = (result && typeof result === 'object') ? result : { data: result };
     const hasError: boolean = !!(raw && raw.error);
@@ -181,8 +248,11 @@ async function sendPushooMessage(payload: any = {}): Promise<{ ok: boolean; code
 
 module.exports = {
     buildDingTalkWebhook,
+    buildFeishuWebhook,
     createDingTalkSign,
+    createFeishuSign,
     isPushResultSuccess,
+    sendFeishuMessage,
     sendMeowMessage,
     sendPushooMessage,
 };

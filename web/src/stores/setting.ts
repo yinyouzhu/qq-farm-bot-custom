@@ -167,6 +167,7 @@ export interface SettingsState {
   automation: AutomationConfig
   ui: UIConfig
   offlineReminder: OfflineConfig
+  logReminder: LogReminderConfig
   fertilizerBuyOrganicCount: number
   fertilizerBuyOrganicThresholdHours: number
   fertilizerBuyNormalCount: number
@@ -208,6 +209,48 @@ function normalizeOfflineReminder(input: Partial<OfflineConfig> | null | undefin
   }
 }
 
+export interface LogReminderConfig {
+  enabled: boolean
+  channel: string
+  endpoint: string
+  token: string
+  secret: string
+  title: string
+  smtpHost: string
+  smtpPort: number
+  smtpUser: string
+  smtpPass: string
+  senderName: string
+  recipientEmail: string
+}
+
+function createDefaultLogReminder(): LogReminderConfig {
+  return {
+    enabled: false,
+    channel: 'webhook',
+    endpoint: '',
+    token: '',
+    secret: '',
+    title: '运行日志提醒',
+    smtpHost: '',
+    smtpPort: 465,
+    smtpUser: '',
+    smtpPass: '',
+    senderName: '',
+    recipientEmail: '',
+  }
+}
+
+function normalizeLogReminder(input: any): LogReminderConfig {
+  const src = (input && typeof input === 'object') ? input : {}
+  return {
+    ...createDefaultLogReminder(),
+    ...src,
+    enabled: src.enabled === true,
+    smtpPort: Number(src.smtpPort) || 465,
+  }
+}
+
 export const useSettingStore = defineStore('setting', () => {
   const settings = ref<SettingsState>({
     plantingStrategy: 'max_exp',
@@ -222,6 +265,7 @@ export const useSettingStore = defineStore('setting', () => {
     automation: {},
     ui: {},
     offlineReminder: createDefaultOfflineReminder(),
+    logReminder: createDefaultLogReminder(),
     fertilizerBuyOrganicCount: 10,
     fertilizerBuyOrganicThresholdHours: 10,
     fertilizerBuyNormalCount: 10,
@@ -256,6 +300,7 @@ export const useSettingStore = defineStore('setting', () => {
       automation: {},
       ui: {},
       offlineReminder: createDefaultOfflineReminder(),
+      logReminder: createDefaultLogReminder(),
       fertilizerBuyOrganicCount: 10,
       fertilizerBuyOrganicThresholdHours: 10,
       fertilizerBuyNormalCount: 10,
@@ -293,6 +338,7 @@ export const useSettingStore = defineStore('setting', () => {
         settings.value.ui = d.ui || {}
         settings.value.autoAcceptFriendMinLevel = d.autoAcceptFriendMinLevel ?? 0
         settings.value.offlineReminder = normalizeOfflineReminder(d.offlineReminder)
+        settings.value.logReminder = normalizeLogReminder(d.logReminder)
         settings.value.fertilizerBuyOrganicCount = d.fertilizerBuyOrganicCount ?? 10
         settings.value.fertilizerBuyOrganicThresholdHours = d.fertilizerBuyOrganicThresholdHours ?? 10
         settings.value.fertilizerBuyNormalCount = d.fertilizerBuyNormalCount ?? 10
@@ -379,6 +425,24 @@ export const useSettingStore = defineStore('setting', () => {
     }
   }
 
+  async function saveLogReminderConfig(config: Partial<LogReminderConfig>) {
+    loading.value = true
+    try {
+      const { data } = await api.post('/api/settings/log-reminder', config)
+      if (data && data.ok) {
+        settings.value.logReminder = normalizeLogReminder(data.data || config)
+        return { ok: true }
+      }
+      return { ok: false, error: data?.error || '保存失败' }
+    }
+    catch (e: any) {
+      return { ok: false, error: e?.response?.data?.error || e?.message || '保存失败' }
+    }
+    finally {
+      loading.value = false
+    }
+  }
+
   return {
     settings,
     loading,
@@ -386,5 +450,6 @@ export const useSettingStore = defineStore('setting', () => {
     fetchSettings,
     saveSettings,
     saveOfflineConfig,
+    saveLogReminderConfig,
   }
 })

@@ -8,6 +8,7 @@ interface OfflineReminderConfig {
   reloginUrlMode: string
   endpoint: string
   token: string
+  secret?: string
   title: string
   msg: string
   offlineDeleteSec: number
@@ -134,15 +135,29 @@ const config = defineModel<OfflineReminderConfig>('config', { required: true })
           v-model="config.endpoint"
           label="接口地址"
           type="text"
-          :disabled="config.channel !== 'webhook'"
-          placeholder="Webhook 渠道填写接口地址"
+          :disabled="config.channel !== 'webhook' && config.channel !== 'feishu' && config.channel !== 'dingtalk'"
+          :placeholder="config.channel === 'feishu'
+            ? '飞书填写完整 Webhook 地址（如 https://open.feishu.cn/open-apis/bot/v2/hook/...），或留空并在下方填 Token'
+            : config.channel === 'dingtalk'
+              ? '钉钉填写完整 Webhook 地址，或留空并在下方填 access_token'
+              : 'Webhook 渠道填写接口地址'"
         />
 
         <BaseInput
           v-model="config.token"
           label="Token"
           type="text"
-          placeholder="接收端 token"
+          :placeholder="config.channel === 'feishu'
+            ? '填写飞书 Hook Token 或完整 Webhook 地址（若已填接口地址可留空）'
+            : '接收端 token'"
+        />
+
+        <BaseInput
+          v-if="config.channel === 'feishu' || config.channel === 'dingtalk'"
+          v-model="config.secret"
+          label="签名密钥 (Secret，可选)"
+          type="password"
+          placeholder="若机器人开启了签名校验，请填写加签密钥"
         />
 
         <div class="grid grid-cols-1 gap-3 md:grid-cols-2">

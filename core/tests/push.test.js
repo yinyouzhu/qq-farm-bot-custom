@@ -6,7 +6,9 @@ const test = require('node:test');
 
 const {
     buildDingTalkWebhook,
+    buildFeishuWebhook,
     createDingTalkSign,
+    createFeishuSign,
     isPushResultSuccess,
 } = require('../dist/services/push');
 const { formatSystemDateTime24 } = require('../dist/utils/utils');
@@ -97,4 +99,27 @@ test('下线提醒测试接口使用系统时区时间戳', () => {
     const source = readRepoFile('core/src/controllers/admin/account-routes.ts');
     assert.match(source, /const ts = formatSystemDateTime24\(\)/);
     assert.doesNotMatch(source, /toISOString\(\)\.replace\('T', ' '\)/);
+});
+
+test('buildFeishuWebhook supports hook token and full webhook URL and validates host', () => {
+    assert.equal(
+        buildFeishuWebhook('', 'abc-123'),
+        'https://open.feishu.cn/open-apis/bot/v2/hook/abc-123',
+    );
+    const full = 'https://open.feishu.cn/open-apis/bot/v2/hook/xyz-789';
+    assert.equal(buildFeishuWebhook(full, ''), full);
+    assert.throws(
+        () => buildFeishuWebhook('https://example.com/hook/xyz', ''),
+        /飞书 Webhook 地址格式无效/,
+    );
+
+    const ts = 1_700_000_000;
+    const expected = crypto.createHmac('sha256', `${ts}\nfeishu-sec`).digest('base64');
+    assert.equal(createFeishuSign('feishu-sec', ts), expected);
+});
+
+test('默认关闭保留自己农场的草虫与经验满只帮护主犬', () => {
+    const { DEFAULT_ACCOUNT_CONFIG } = require('../dist/config/account-config-rules');
+    assert.equal(DEFAULT_ACCOUNT_CONFIG.automation.skip_own_weed_bug, false);
+    assert.equal(DEFAULT_ACCOUNT_CONFIG.automation.friend_help_exp_limit, false);
 });

@@ -187,7 +187,8 @@ watch(() => props.disabled, (disabled) => {
 })
 
 function onFocusout(event: FocusEvent) {
-  if (!containerRef.value?.contains(event.relatedTarget as Node | null))
+  const next = event.relatedTarget as Node | null
+  if (next instanceof Node && !containerRef.value?.contains(next))
     isOpen.value = false
 }
 

@@ -492,7 +492,9 @@ async function handleLogout() {
 }
 
 .sidebar-link-icon {
+  display: inline-block;
   width: 1.125rem;
+  height: 1.125rem;
   flex: none;
   font-size: 1.125rem;
   text-align: center;

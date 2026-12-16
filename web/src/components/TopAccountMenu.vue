@@ -28,6 +28,27 @@ const dropdownId = useId()
 const menuSurface = ref<HTMLElement | null>(null)
 const triggerRef = useTemplateRef<HTMLElement>('trigger')
 const dropdownPos = ref({ top: 0, left: 0, width: 320, maxHeight: 420 })
+let hoverCloseTimer: ReturnType<typeof setTimeout> | null = null
+
+function cancelHoverClose() {
+  if (hoverCloseTimer) {
+    clearTimeout(hoverCloseTimer)
+    hoverCloseTimer = null
+  }
+}
+
+function onHoverEnter() {
+  cancelHoverClose()
+  if (!showAccountDropdown.value)
+    void openDropdown(false)
+}
+
+function onHoverLeave() {
+  cancelHoverClose()
+  hoverCloseTimer = setTimeout(() => {
+    showAccountDropdown.value = false
+  }, 160)
+}
 
 function onScroll() {
   if (showAccountDropdown.value) {
@@ -41,17 +62,27 @@ function onResize() {
   }
 }
 
+function onDocumentPointerDown(event: PointerEvent) {
+  if (!showAccountDropdown.value)
+    return
+  const target = event.target as Node | null
+  if (target && (menuSurface.value?.contains(target) || triggerRef.value?.contains(target)))
+    return
+  showAccountDropdown.value = false
+}
+
 onMounted(() => {
   window.addEventListener('scroll', onScroll, true)
   window.addEventListener('resize', onResize)
+  document.addEventListener('pointerdown', onDocumentPointerDown)
 })
 
 onBeforeUnmount(() => {
+  cancelHoverClose()
   window.removeEventListener('scroll', onScroll, true)
   window.removeEventListener('resize', onResize)
+  document.removeEventListener('pointerdown', onDocumentPointerDown)
 })
-
-const platform = computed(() => getPlatformLabel(currentAccount.value?.platform))
 
 function cleanText(value: unknown) {
   return String(value || '').trim()
@@ -174,14 +205,14 @@ function openCareer() {
 
 const displayName = computed(() => accountDisplayName(currentAccount.value))
 const currentAvatarSrc = computed(() => avatarSource(currentAccount.value))
-const currentSubtitle = computed(() => accountSubtitle(currentAccount.value))
 
-async function openDropdown() {
+async function openDropdown(focusFirst = true) {
   updateDropdownPos()
   showAccountDropdown.value = true
   await nextTick()
   updateDropdownPos()
-  menuSurface.value?.querySelector<HTMLElement>('button')?.focus()
+  if (focusFirst)
+    menuSurface.value?.querySelector<HTMLElement>('button')?.focus()
 }
 
 function closeDropdown() {
@@ -221,7 +252,8 @@ function updateDropdownPos() {
 
 function onMenuFocusout(event: FocusEvent) {
   const next = event.relatedTarget as Node | null
-  if (!menuSurface.value?.contains(next) && !triggerRef.value?.contains(next))
+  // Safari 点击按钮时不会聚焦按钮，relatedTarget 为 null；此时不能提前关闭，否则会吞掉 click 事件。
+  if (next instanceof Node && !menuSurface.value?.contains(next) && !triggerRef.value?.contains(next))
     showAccountDropdown.value = false
 }
 
@@ -257,12 +289,14 @@ async function handleAccountSaved() {
       type="button"
       :aria-expanded="showAccountDropdown"
       :aria-controls="dropdownId"
-      aria-label="选择和管理账号"
-      class="h-10 max-w-[min(46vw,260px)] flex items-center gap-2 rounded-lg border border-transparent px-1.5 text-left transition sm:px-2 hover:border-[var(--surface-border)] hover:bg-[var(--surface-2)]"
+      :aria-label="currentAccount ? `当前账号 ${displayName}` : '选择和管理账号'"
+      class="h-10 w-10 flex items-center justify-center rounded-full border border-transparent transition hover:border-[var(--theme-primary)]"
+      @mouseenter="onHoverEnter"
+      @mouseleave="onHoverLeave"
       @keydown.escape="closeDropdown"
       @click="toggleDropdown"
     >
-      <div class="h-8 w-8 flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--surface-2)] ring-1 ring-[var(--surface-border)] transition hover:ring-[var(--theme-primary)]">
+      <div class="h-9 w-9 flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--surface-2)] ring-1 ring-[var(--surface-border)] transition hover:ring-[var(--theme-primary)]">
         <img
           v-if="shouldShowAvatar(currentAccount)"
           :src="currentAvatarSrc"
@@ -274,34 +308,9 @@ async function handleAccountSaved() {
           {{ avatarInitial(currentAccount) }}
         </span>
       </div>
-      <div class="min-w-0 flex flex-col">
-        <span class="truncate text-sm text-[var(--text-1)] font-semibold">
-          {{ displayName }}
-        </span>
-        <span class="mt-px flex items-center gap-1.5 text-xs text-[var(--text-3)]">
-          <span
-            v-if="platform"
-            class="rounded px-1 py-px text-[0.625rem] font-medium leading-tight"
-            :class="getPlatformClass(currentAccount?.platform)"
-          >
-            {{ platform }}
-          </span>
-          <span v-if="currentSubtitle" class="truncate">{{ currentSubtitle }}</span>
-        </span>
-      </div>
-      <div
-        class="i-carbon-chevron-down shrink-0 text-[var(--text-3)] transition-transform duration-200"
-        :class="{ 'rotate-180': showAccountDropdown }"
-      />
     </button>
 
     <Teleport to="body">
-      <div
-        v-if="showAccountDropdown"
-        class="fixed inset-0 z-[9998] bg-transparent"
-        @click="closeDropdown"
-      />
-
       <div
         v-if="showAccountDropdown"
         :id="dropdownId"
@@ -310,6 +319,8 @@ async function handleAccountSaved() {
         aria-label="账号列表与管理"
         class="account-menu-surface fixed z-[9999] overflow-y-auto border border-[var(--surface-border-strong)] rounded-xl bg-[var(--surface-1)] py-1 shadow-[var(--shadow-3)]"
         :style="{ top: `${dropdownPos.top}px`, left: `${dropdownPos.left}px`, width: `${dropdownPos.width}px`, maxHeight: `${dropdownPos.maxHeight}px` }"
+        @mouseenter="cancelHoverClose"
+        @mouseleave="onHoverLeave"
         @keydown.escape.stop.prevent="closeDropdown"
         @focusout="onMenuFocusout"
       >

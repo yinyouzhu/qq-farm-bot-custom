@@ -196,6 +196,21 @@ export interface OfflineReminder {
   offlineDeleteSec: number;
 }
 
+export interface LogReminder {
+  enabled: boolean;
+  channel: string;
+  endpoint: string;
+  token: string;
+  secret: string;
+  title: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpUser: string;
+  smtpPass: string;
+  senderName: string;
+  recipientEmail: string;
+}
+
 export interface UIConfig {
   theme: 'light' | 'dark';
 }
@@ -213,6 +228,7 @@ export interface WxKickoutReloginConfig {
 export interface LoginSettings {
   wechatQrLogin: boolean;
   qqQrLogin: boolean;
+  napCatMode?: 'napcat' | 'gateway';
   napCatEndpoint: string;
   napCatSignature: string;
   wxKickoutRelogin: WxKickoutReloginConfig;
@@ -246,5 +262,6 @@ export interface GlobalConfig {
   ui: UIConfig;
   loginSettings: LoginSettings;
   offlineReminder: OfflineReminder;
+  logReminder?: LogReminder;
   systemConfig: SystemConfig | null;
 }

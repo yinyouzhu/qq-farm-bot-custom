@@ -32,16 +32,39 @@ fi
 plugin_config=/app/napcat/config/plugins/qq-miniapp-openauth/config.json
 mkdir -p "$(dirname "$plugin_config")"
 
-jq -n --arg token "$NAPCAT_TOKEN" '{token: $token}' > "$plugin_config.tmp"
+NAPCAT_TOKEN="$NAPCAT_TOKEN" node -e '
+const fs = require("node:fs");
+const file = process.argv[1];
+fs.writeFileSync(file, JSON.stringify({ token: process.env.NAPCAT_TOKEN || "" }, null, 2) + "\n", { mode: 0o600 });
+' "$plugin_config.tmp"
 mv "$plugin_config.tmp" "$plugin_config"
 chmod 600 "$plugin_config"
 
 plugins_config=/app/napcat/config/plugins.json
-if [[ -s "$plugins_config" ]] && jq empty "$plugins_config" 2>/dev/null; then
-  jq '. + {"qq-miniapp-openauth": true}' "$plugins_config" > "$plugins_config.tmp"
-else
-  jq -n '{"qq-miniapp-openauth": true}' > "$plugins_config.tmp"
-fi
+node -e '
+const fs = require("node:fs");
+const src = process.argv[1];
+const dst = process.argv[2];
+let obj = {};
+try { obj = JSON.parse(fs.readFileSync(src, "utf8")); } catch {}
+if (!obj || typeof obj !== "object" || Array.isArray(obj)) obj = {};
+obj["qq-miniapp-openauth"] = true;
+fs.writeFileSync(dst, JSON.stringify(obj, null, 2) + "\n");
+' "$plugins_config" "$plugins_config.tmp"
 mv "$plugins_config.tmp" "$plugins_config"
+
+webui_config=/app/napcat/config/webui.json
+NAPCAT_TOKEN="$NAPCAT_TOKEN" node -e '
+const fs = require("node:fs");
+const src = process.argv[1];
+const dst = process.argv[2];
+let obj = { host: "::", port: 6099, loginRate: 10 };
+try { obj = JSON.parse(fs.readFileSync(src, "utf8")); } catch {}
+if (!obj || typeof obj !== "object" || Array.isArray(obj)) obj = { host: "::", port: 6099, loginRate: 10 };
+obj.token = process.env.NAPCAT_TOKEN || "";
+fs.writeFileSync(dst, JSON.stringify(obj, null, 2) + "\n", { mode: 0o600 });
+' "$webui_config" "$webui_config.tmp"
+mv "$webui_config.tmp" "$webui_config"
+chmod 600 "$webui_config"
 
 exec bash /app/entrypoint.sh "$@"

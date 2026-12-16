@@ -26,7 +26,7 @@ function friendAvatar(f: any) {
   return String(f.avatarUrl || f.avatar_url || (f.uin ? `https://q1.qlogo.cn/g?b=qq&nk=${f.uin}&s=100` : ''))
 }
 function closeFriendPicker(event: FocusEvent) {
-  if (!(event.relatedTarget instanceof Node) || !friendPicker.value?.contains(event.relatedTarget))
+  if (event.relatedTarget instanceof Node && !friendPicker.value?.contains(event.relatedTarget))
     friendPicker.value?.removeAttribute('open')
 }
 function selectFriend(gid: string) {

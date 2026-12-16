@@ -7,12 +7,15 @@ import ConfirmModal from '@/components/ConfirmModal.vue'
 import GiftCodeRedeemPanel from '@/components/GiftCodeRedeemPanel.vue'
 import AccountFeatureSettings from '@/components/settings/AccountFeatureSettings.vue'
 import AccountSettingsTab from '@/components/settings/AccountSettingsTab.vue'
+import LogReminderCard from '@/components/settings/LogReminderCard.vue'
 import OfflineReminderCard from '@/components/settings/OfflineReminderCard.vue'
+import QqLoginSettingsCard from '@/components/settings/QqLoginSettingsCard.vue'
 import WxKickoutReloginCard from '@/components/settings/WxKickoutReloginCard.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import SegmentedTabs from '@/components/ui/SegmentedTabs.vue'
 import { useAccountSettings } from '@/composables/settings/useAccountSettings'
 import { useAutomationSettings } from '@/composables/settings/useAutomationSettings'
+import { useQqLoginConfig } from '@/composables/settings/useQqLoginConfig'
 import { useStrategySettings } from '@/composables/settings/useStrategySettings'
 import { useUserSettings } from '@/composables/settings/useUserSettings'
 import { useWxKickoutRelogin } from '@/composables/settings/useWxKickoutRelogin'
@@ -102,12 +105,17 @@ const {
   offlineSaving,
   offlineTesting,
   localOffline,
+  logReminderSaving,
+  logReminderTesting,
+  localLogReminder,
   channelOptions,
   currentChannelDocUrl,
   openChannelDocs,
   syncLocalOfflineSettings,
   handleSaveOffline,
   handleTestOffline,
+  handleSaveLogReminder,
+  handleTestLogReminder,
 } = useUserSettings(showAlert)
 
 const {
@@ -148,6 +156,14 @@ const {
   loadWxKickoutRelogin,
   saveWxKickoutRelogin,
 } = useWxKickoutRelogin({ currentAccountId, showAlert })
+
+const {
+  qqLoginConfig,
+  qqLoginSaving,
+  napCatTokenFileDetected,
+  loadQqLoginConfig,
+  saveQqLoginConfig,
+} = useQqLoginConfig(showAlert)
 
 const {
   localAutomationSettings,
@@ -289,6 +305,7 @@ onMounted(async () => {
   await fetchAccounts()
   selectFirstAccountIfNeeded()
   await loadWxKickoutRelogin()
+  await loadQqLoginConfig()
   if (currentAccountId.value) {
     await loadStrategyData()
     syncLocalAutomationSettings()
@@ -393,6 +410,14 @@ onMounted(async () => {
             @open-docs="openChannelDocs"
             @test="handleTestOffline"
           />
+          <LogReminderCard
+            v-model:config="localLogReminder"
+            :channel-options="channelOptions"
+            :saving="logReminderSaving"
+            :testing="logReminderTesting"
+            @test="handleTestLogReminder"
+            @save="handleSaveLogReminder"
+          />
           <WxKickoutReloginCard
             v-model:config="wxKickoutReloginConfig"
             :status="wxKickoutReloginStatus"
@@ -426,6 +451,13 @@ onMounted(async () => {
             :os-options="osOptions"
             :system-config-saving="systemConfigSaving"
             @reset-system="handleResetSystemConfig"
+          />
+
+          <QqLoginSettingsCard
+            v-model:config="qqLoginConfig"
+            :saving="qqLoginSaving"
+            :token-file-detected="napCatTokenFileDetected"
+            @save="saveQqLoginConfig"
           />
         </div>
       </div>

@@ -63,9 +63,25 @@ const DEFAULT_OFFLINE_REMINDER: OfflineReminder = {
     offlineDeleteSec: 0,
 };
 
+const DEFAULT_LOG_REMINDER = {
+    enabled: false,
+    channel: 'webhook',
+    endpoint: '',
+    token: '',
+    secret: '',
+    title: '运行日志提醒',
+    smtpHost: '',
+    smtpPort: 465,
+    smtpUser: '',
+    smtpPass: '',
+    senderName: '',
+    recipientEmail: '',
+};
+
 const DEFAULT_LOGIN_SETTINGS: LoginSettings = {
     wechatQrLogin: true,
     qqQrLogin: false,
+    napCatMode: 'napcat',
     napCatEndpoint: '',
     napCatSignature: '',
     wxKickoutRelogin: {
@@ -212,6 +228,7 @@ module.exports = {
     DEFAULT_KNOWN_FRIEND_GID_SYNC_COOLDOWN_SEC,
     DEFAULT_FRIENDS_LIST_CACHE_TTL_SEC,
     DEFAULT_OFFLINE_REMINDER,
+    DEFAULT_LOG_REMINDER,
     DEFAULT_LOGIN_SETTINGS,
     DEFAULT_ACCOUNT_CONFIG,
     ALLOWED_AUTOMATION_KEYS,

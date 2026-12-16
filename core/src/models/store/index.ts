@@ -63,6 +63,8 @@ module.exports = {
     setLoginSettings: globalConfig.setLoginSettings,
     getOfflineReminder: globalConfig.getOfflineReminder,
     setOfflineReminder: globalConfig.setOfflineReminder,
+    getLogReminder: globalConfig.getLogReminder,
+    setLogReminder: globalConfig.setLogReminder,
 
     // Accounts
     getAccounts: accounts.getAccounts,

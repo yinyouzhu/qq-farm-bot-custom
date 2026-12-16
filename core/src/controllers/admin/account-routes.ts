@@ -448,6 +448,88 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
         }
     });
 
+    // API: 保存日志提醒配置
+    app.post('/api/settings/log-reminder', async (req: Request, res: Response) => {
+        try {
+            const body = (req.body && typeof req.body === 'object') ? req.body : {};
+            const channel = String(body.channel || '').trim().toLowerCase();
+            if (channel === 'dingtalk' && (body.endpoint || body.token)) {
+                try {
+                    const { buildDingTalkWebhook } = require('../../services/push');
+                    buildDingTalkWebhook(body.endpoint, body.token, body.secret);
+                } catch (error: any) {
+                    return res.status(400).json({ ok: false, error: error?.message || '钉钉 Webhook 地址格式无效' });
+                }
+            }
+            if (channel === 'feishu' && (body.endpoint || body.token)) {
+                try {
+                    const { buildFeishuWebhook } = require('../../services/push');
+                    buildFeishuWebhook(body.endpoint, body.token);
+                } catch (error: any) {
+                    return res.status(400).json({ ok: false, error: error?.message || '飞书 Webhook 地址格式无效' });
+                }
+            }
+            const data = store.setLogReminder ? store.setLogReminder(body) : {};
+            res.json({ ok: true, data: data || {} });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
+    // API: 测试日志提醒推送（不落盘）
+    app.post('/api/settings/log-reminder/test', async (req: Request, res: Response) => {
+        try {
+            const saved = store.getLogReminder ? store.getLogReminder() : {};
+            const body = (req.body && typeof req.body === 'object') ? req.body : {};
+            const cfg = { ...(saved || {}), ...body };
+
+            const channel = String(cfg.channel || '').trim().toLowerCase();
+            const endpoint = String(cfg.endpoint || '').trim();
+            const token = String(cfg.token || '').trim();
+            const secret = String(cfg.secret || '').trim();
+            const titleBase = String(cfg.title || '运行日志提醒').trim();
+
+            if (!channel) {
+                return res.status(400).json({ ok: false, error: '推送渠道不能为空' });
+            }
+            if (channel === 'webhook' && !endpoint) {
+                return res.status(400).json({ ok: false, error: 'Webhook 渠道需要填写接口地址' });
+            }
+            if (channel === 'dingtalk' && !endpoint && !token) {
+                return res.status(400).json({ ok: false, error: '钉钉渠道需要填写 Webhook 地址' });
+            }
+            if (channel === 'feishu' && !endpoint && !token) {
+                return res.status(400).json({ ok: false, error: '飞书渠道需要填写 Webhook 地址或 Token' });
+            }
+            if (channel !== 'webhook' && channel !== 'dingtalk' && channel !== 'feishu' && !token) {
+                return res.status(400).json({ ok: false, error: '当前推送渠道需要填写 Token' });
+            }
+
+            const ts = formatSystemDateTime24();
+            const { sendPushooMessage, isPushResultSuccess } = require('../../services/push');
+            const ret = await sendPushooMessage({
+                channel,
+                endpoint,
+                token,
+                secret,
+                title: `${titleBase}（测试）`,
+                content: `[${ts}] [系统] 这是一条运行日志提醒测试消息。`,
+            });
+
+            if (!ret || typeof ret !== 'object') {
+                return res.status(400).json({ ok: false, error: '推送失败：无返回结果' });
+            }
+
+            const isSuccess = ret.ok === true || isPushResultSuccess(ret.raw);
+            if (!isSuccess) {
+                return res.status(400).json({ ok: false, error: ret.msg || '推送失败', data: ret });
+            }
+            return res.json({ ok: true, data: ret, message: ret.msg || '推送成功' });
+        } catch (e: any) {
+            return handleApiError(res, e);
+        }
+    });
+
     // API: 获取配置
     app.get('/api/settings', async (req: Request, res: Response) => {
         try {
@@ -481,7 +563,10 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
             const offlineReminder = store.getOfflineReminder
                 ? store.getOfflineReminder()
                 : { channel: 'webhook', endpoint: '', token: '', secret: '', title: '账号下线提醒', msg: '账号下线', offlineDeleteSec: 0 };
-            res.json({ ok: true, data: { intervals, strategy, preferredSeed, friendQuietHours, automation, stealDelaySeconds, stealBlacklist, stealMatureDelayMinutes, plantOrderRandom, plantDelaySeconds, fertilizerBuyOrganicCount, fertilizerBuyOrganicThresholdHours, fertilizerBuyNormalCount, fertilizerBuyNormalThresholdHours, fertilizerBuyCheckIntervalMinutes, bagSeedPriority, bagSeedMultiLandReservationEnabled, bagSeedLandTypes, bagSeedFallbackStrategy, autoAcceptFriendMinLevel, autoAcceptRequireOwnLevel, autoAcceptHarvestStealEnabled, autoAcceptHarvestStealHarvest, autoAcceptHarvestStealSteal, ui, offlineReminder } });
+            const logReminder = store.getLogReminder
+                ? store.getLogReminder()
+                : { enabled: false, channel: 'webhook', endpoint: '', token: '', secret: '', title: '运行日志提醒', smtpHost: '', smtpPort: 465, smtpUser: '', smtpPass: '', senderName: '', recipientEmail: '' };
+            res.json({ ok: true, data: { intervals, strategy, preferredSeed, friendQuietHours, automation, stealDelaySeconds, stealBlacklist, stealMatureDelayMinutes, plantOrderRandom, plantDelaySeconds, fertilizerBuyOrganicCount, fertilizerBuyOrganicThresholdHours, fertilizerBuyNormalCount, fertilizerBuyNormalThresholdHours, fertilizerBuyCheckIntervalMinutes, bagSeedPriority, bagSeedMultiLandReservationEnabled, bagSeedLandTypes, bagSeedFallbackStrategy, autoAcceptFriendMinLevel, autoAcceptRequireOwnLevel, autoAcceptHarvestStealEnabled, autoAcceptHarvestStealHarvest, autoAcceptHarvestStealSteal, ui, offlineReminder, logReminder } });
         } catch (e: any) {
             handleApiError(res, e);
         }
@@ -530,6 +615,7 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
     const fallbackLoginSettings = {
         wechatQrLogin: true,
         qqQrLogin: false,
+        napCatMode: 'napcat',
         napCatEndpoint: '',
         napCatSignature: '',
         wxKickoutRelogin: DEFAULT_WX_KICKOUT_RELOGIN,
@@ -540,7 +626,14 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
             const loginSettings = store.getLoginSettings
                 ? store.getLoginSettings()
                 : fallbackLoginSettings;
-            res.json({ ok: true, data: loginSettings });
+            const tokenFile = process.env.NAPCAT_TOKEN_FILE || '/app/napcat-auth/token';
+            let napCatTokenFileDetected = Boolean(String(process.env.NAPCAT_TOKEN || '').trim());
+            if (!napCatTokenFileDetected) {
+                try {
+                    napCatTokenFileDetected = Boolean(require('node:fs').readFileSync(tokenFile, 'utf8').trim());
+                } catch {}
+            }
+            res.json({ ok: true, data: { ...loginSettings, napCatTokenFileDetected } });
         } catch (e: any) {
             handleApiError(res, e);
         }
@@ -550,7 +643,7 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
         try {
             const body = (req.body && typeof req.body === 'object') ? req.body : {};
             const patch: Record<string, any> = {};
-            for (const key of ['wechatQrLogin', 'qqQrLogin', 'napCatEndpoint', 'napCatSignature', 'wxKickoutRelogin']) {
+            for (const key of ['wechatQrLogin', 'qqQrLogin', 'napCatMode', 'napCatEndpoint', 'napCatSignature', 'wxKickoutRelogin']) {
                 if (Object.hasOwn(body, key)) patch[key] = body[key];
             }
             const loginSettings = store.setLoginSettings

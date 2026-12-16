@@ -1,0 +1,67 @@
+services:
+  qq-farm-bot:
+    image: ghcr.io/yinyouzhu/qq-farm-bot:latest
+    container_name: qq-farm-bot
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3007}:3007"
+    volumes:
+      - qq-farm-data:/app/core/data
+      - qq-farm-logs:/app/core/data/logs
+      - napcat-auth:/app/napcat-auth:ro
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - NODE_ENV=production
+      - ADMIN_PORT=3007
+      - NAPCAT_WEBUI_URL=http://napcat:6099
+      - NAPCAT_TOKEN_FILE=/app/napcat-auth/token
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3007/api/game-version"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  napcat:
+    profiles: ["napcat"]
+    image: ghcr.io/yinyouzhu/qq-farm-napcat:latest
+    container_name: qq-farm-napcat
+    hostname: ${NAPCAT_DEVICE_NAME:-QQ-Farm-NapCat}
+    restart: unless-stopped
+    shm_size: "1gb"
+    environment:
+      - NAPCAT_UID=${NAPCAT_UID:-1000}
+      - NAPCAT_GID=${NAPCAT_GID:-1000}
+      - ELECTRON_DISABLE_GPU=1
+      - ELECTRON_ENABLE_LOGGING=0
+      - LIBGL_ALWAYS_SOFTWARE=1
+      - QTWEBENGINE_CHROMIUM_FLAGS=--no-sandbox --disable-gpu --disable-dev-shm-usage --in-process-gpu
+      - ELECTRON_EXTRA_LAUNCH_ARGS=--no-sandbox --disable-gpu --disable-dev-shm-usage
+    ports:
+      - "127.0.0.1:6099:6099"
+    volumes:
+      - napcat-config:/app/napcat/config
+      - napcat-qq:/app/.config/QQ
+      - napcat-auth:/app/napcat-auth
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  qq-farm-data:
+    name: qq-farm-data
+  qq-farm-logs:
+    name: qq-farm-logs
+  napcat-config:
+    name: napcat-config
+  napcat-qq:
+    name: napcat-qq
+  napcat-auth:
+    name: napcat-auth

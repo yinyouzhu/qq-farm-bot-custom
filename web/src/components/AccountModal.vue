@@ -83,23 +83,35 @@ async function pollWxLogin(refreshExpired = true) {
 
 useEventListener(document, 'visibilitychange', () => {
   // 先检查原二维码，避免切回时丢弃已在微信确认的登录。
-  if (!document.hidden)
+  if (!document.hidden) {
     void pollWxLogin(false)
+    if (props.show && activeTab.value === 'qq' && qqQrCreatedAt.value && Date.now() - qqQrCreatedAt.value >= QQ_QR_AUTO_REFRESH_MS)
+      void startQqLogin(true)
+  }
 })
 
 const { pause: stopQqCheck, resume: startQqCheck } = useIntervalFn(async () => {
   if (activeTab.value !== 'qq' || !qqTaskId.value || qqLoading.value)
     return
   if (qqQrCreatedAt.value && Date.now() - qqQrCreatedAt.value >= QQ_QR_AUTO_REFRESH_MS) {
-    await startQqLogin()
+    await startQqLogin(true)
     return
   }
   try {
     const { data } = await api.post(`/api/qq-login/tasks/${qqTaskId.value}/status`, undefined, { timeout: 30000, skipErrorToast: true } as any)
-    if (!data?.ok)
+    if (!data?.ok) {
+      if (String(data?.error || '').includes('已过期')) {
+        await startQqLogin(true)
+        return
+      }
       throw new Error(data?.error || '查询扫码状态失败')
+    }
     const taskStatus = String(data.data?.status || '')
-    if (taskStatus === 'cancelled' || taskStatus === 'expired' || taskStatus === 'failed')
+    if (taskStatus === 'expired') {
+      await startQqLogin(true)
+      return
+    }
+    if (taskStatus === 'cancelled' || taskStatus === 'failed')
       throw new Error('QQ 登录任务已失效，请重新获取二维码')
     qqStatus.value = taskStatus === 'scanned' ? '已扫码，请在 QQ 中确认' : '请使用 QQ 扫码登录'
     if (taskStatus === 'confirmed') {
@@ -145,14 +157,14 @@ async function cancelQqTask() {
   }
 }
 
-async function startQqLogin() {
+async function startQqLogin(refresh = false) {
   if (qqLoading.value)
     return
   qqLoading.value = true
   qqError.value = ''
   await cancelQqTask()
   try {
-    const { data } = await api.post('/api/qq-login/tasks', {}, { timeout: 30000, skipErrorToast: true } as any)
+    const { data } = await api.post('/api/qq-login/tasks', { refresh }, { timeout: 30000, skipErrorToast: true } as any)
     if (!data?.ok || !data.data?.task_id)
       throw new Error(data?.error || '获取 QQ 二维码失败')
     qqTaskId.value = String(data.data.task_id)
@@ -409,9 +421,9 @@ useModalFocus(() => props.show, modalSurface, close)
               title="点击刷新二维码"
               role="button"
               tabindex="0"
-              @click="!qqLoading && startQqLogin()"
-              @keydown.enter.prevent="!qqLoading && startQqLogin()"
-              @keydown.space.prevent="!qqLoading && startQqLogin()"
+              @click="!qqLoading && startQqLogin(true)"
+              @keydown.enter.prevent="!qqLoading && startQqLogin(true)"
+              @keydown.space.prevent="!qqLoading && startQqLogin(true)"
             >
               <img :src="qqQrImage" alt="QQ 登录二维码" class="h-48 w-48">
             </div>
@@ -425,6 +437,9 @@ useModalFocus(() => props.show, modalSurface, close)
             <p v-if="qqError" class="text-center text-sm text-red-600">
               {{ qqError }}
             </p>
+            <BaseButton variant="secondary" size="sm" :loading="qqLoading" @click="startQqLogin(true)">
+              {{ qqQrImage ? '刷新二维码' : '获取二维码' }}
+            </BaseButton>
           </div>
           <div class="text-center text-xs opacity-60" :style="{ color: 'var(--theme-text)' }">
             扫码成功后会自动获取 Code，并退出临时 NapCat QQ 会话

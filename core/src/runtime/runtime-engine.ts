@@ -7,6 +7,7 @@ const { updateRuntimeConfig } = require('../config/config');
 const { sendPushooMessage } = require('../services/push');
 const { createDataProvider } = require('./data-provider');
 const { createReloginReminderService } = require('./relogin-reminder');
+const { createLogReminderService } = require('./log-reminder');
 const { createRuntimeState } = require('./runtime-state');
 const { createWorkerManager } = require('./worker-manager');
 const { createWxKickoutRecoveryService } = require('./wx-kickout-recovery');
@@ -71,6 +72,12 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
         sendConfiguredPush,
     } = reloginReminder;
 
+    const logReminder = createLogReminderService({
+        store,
+        sendPushooMessage,
+        log,
+    });
+
     const wxLogin = new WxLoginService();
     let wxRecovery: any = null;
 
@@ -98,6 +105,7 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
         },
         onWorkerLog: (entry: any, accountId: string, accountName?: string) => {
             runtimeEvents.emit('worker_log', { entry, accountId, accountName });
+            logReminder.pushLogEntry(entry, accountId, accountName || '');
             if (onLog) onLog(entry, accountId, accountName);
         },
         onTerminalEvent: (accountId: string, kind: 'kickout' | 'ws_400' | 'disconnect', payload: any) => {
@@ -160,7 +168,10 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
     wxRecovery.rescheduleAll();
 
     runtimeEvents.on('log', (entry: any) => {
-        if (onLog) onLog(entry, entry && entry.accountId ? entry.accountId : '', entry && entry.accountName ? entry.accountName : '');
+        const accId = entry && entry.accountId ? entry.accountId : '';
+        const accName = entry && entry.accountName ? entry.accountName : '';
+        logReminder.pushLogEntry(entry, accId, accName);
+        if (onLog) onLog(entry, accId, accName);
     });
     runtimeEvents.on('account_log', (entry: any) => {
         if (onAccountLog) onAccountLog(entry);

@@ -28,6 +28,10 @@ export default defineConfig({
     presetIcons({
       scale: 1.2,
       warn: true,
+      extraProperties: {
+        'display': 'inline-block',
+        'vertical-align': 'middle',
+      },
       safelist: [
         'i-fas-ban',
         'i-fas-user-slash',
