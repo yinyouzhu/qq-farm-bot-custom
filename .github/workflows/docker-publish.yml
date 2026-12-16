@@ -50,3 +50,20 @@ jobs:
           tags: ghcr.io/yinyouzhu/qq-farm-napcat:latest
           cache-from: type=gha,scope=napcat
           cache-to: type=gha,scope=napcat,mode=max
+
+  deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to server via SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          port: ${{ secrets.SSH_PORT }}
+          key: ${{ secrets.SSH_KEY }}
+          script: |
+            cd /opt/qq-farm-bot
+            docker compose --profile napcat pull
+            docker compose --profile napcat up -d
+            docker image prune -f
