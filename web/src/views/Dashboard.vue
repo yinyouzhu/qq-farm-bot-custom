@@ -772,18 +772,21 @@ useIntervalFn(updateCountdowns, 1000)
       </div>
 
       <div class="ui-card metric-card min-h-[150px] flex flex-col justify-between p-4">
-        <div class="grid grid-cols-4 gap-3">
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div class="min-w-0">
             <div class="flex items-center gap-1.5 text-xs text-gray-500">
               <img src="/game-config/resource-icons/gold.png" alt="金币" class="h-5 w-5 shrink-0 object-contain">
-              金币
+              <span class="truncate">金币</span>
             </div>
-            <div class="text-2xl text-[var(--data-gold)] font-bold">
+            <div
+              class="mt-1 truncate text-lg text-[var(--data-gold)] font-bold leading-tight tabular-nums sm:text-xl"
+              :title="formatGoldAmount(status?.status?.gold || 0)"
+            >
               {{ formatGoldAmount(status?.status?.gold || 0) }}
             </div>
             <div
               v-if="(status?.sessionGoldGained || 0) !== 0"
-              class="text-[11px]"
+              class="truncate text-[11px] tabular-nums"
               :class="(status?.sessionGoldGained || 0) > 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'"
             >
               {{ (status?.sessionGoldGained || 0) > 0 ? '+' : '' }}{{ formatGoldAmount(status?.sessionGoldGained || 0) }}
@@ -792,14 +795,17 @@ useIntervalFn(updateCountdowns, 1000)
           <div class="min-w-0">
             <div class="flex items-center gap-1.5 text-xs text-gray-500">
               <img src="/game-config/resource-icons/coupon.png" alt="点券" class="h-5 w-5 shrink-0 object-contain">
-              点券
+              <span class="truncate">点券</span>
             </div>
-            <div class="text-2xl text-[var(--data-coupon)] font-bold">
+            <div
+              class="mt-1 truncate text-lg text-[var(--data-coupon)] font-bold leading-tight tabular-nums sm:text-xl"
+              :title="formatCouponAmount(status?.status?.coupon || 0)"
+            >
               {{ formatCouponAmount(status?.status?.coupon || 0) }}
             </div>
             <div
               v-if="(status?.sessionCouponGained || 0) !== 0"
-              class="text-[11px]"
+              class="truncate text-[11px] tabular-nums"
               :class="(status?.sessionCouponGained || 0) > 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'"
             >
               {{ (status?.sessionCouponGained || 0) > 0 ? '+' : '' }}{{ formatCouponAmount(status?.sessionCouponGained || 0) }}
@@ -808,18 +814,24 @@ useIntervalFn(updateCountdowns, 1000)
           <div class="min-w-0">
             <div class="flex items-center gap-1.5 text-xs text-gray-500">
               <img src="/game-config/resource-icons/diamond.png" alt="钻石" class="h-5 w-5 shrink-0 object-contain">
-              钻石
+              <span class="truncate">钻石</span>
             </div>
-            <div class="text-2xl text-[var(--data-diamond)] font-bold">
+            <div
+              class="mt-1 truncate text-lg text-[var(--data-diamond)] font-bold leading-tight tabular-nums sm:text-xl"
+              :title="diamondBalance === null ? '--' : formatCouponAmount(diamondBalance)"
+            >
               {{ diamondBalance === null ? '--' : formatCouponAmount(diamondBalance) }}
             </div>
           </div>
           <div class="min-w-0">
             <div class="flex items-center gap-1.5 text-xs text-gray-500">
               <img src="/game-config/resource-icons/gold-bean.png" alt="金豆豆" class="h-5 w-5 shrink-0 object-contain">
-              金豆
+              <span class="truncate">金豆</span>
             </div>
-            <div class="text-2xl text-[var(--data-bean)] font-bold">
+            <div
+              class="mt-1 truncate text-lg text-[var(--data-bean)] font-bold leading-tight tabular-nums sm:text-xl"
+              :title="formatGoldBeanAmount(status?.status?.goldBean || 0)"
+            >
               {{ formatGoldBeanAmount(status?.status?.goldBean || 0) }}
             </div>
           </div>

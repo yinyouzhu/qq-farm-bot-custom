@@ -61,7 +61,7 @@ const tabs = [
   // 口令兑换不属于任何游戏场景，也不属于单个账号的存档配置：一次可以只兑一个账号，
   // 也可以全选所有账号，所以从个人页挪到设置里单列一个分区。
   { key: 'giftcode', label: '口令兑换', icon: 'i-carbon-gift' },
-  { key: 'notification', label: '离线设置', icon: 'i-carbon-notification' },
+  { key: 'notification', label: '消息提醒', icon: 'i-carbon-notification' },
   { key: 'system', label: '系统配置', icon: 'i-carbon-settings-services' },
 ] as const
 
@@ -390,14 +390,14 @@ onMounted(async () => {
           <div class="flex items-center justify-between">
             <div>
               <h3 class="t-section-title">
-                离线设置
+                消息提醒
               </h3>
               <p class="mt-1 text-[var(--text-meta)] text-[var(--text-3)]">
-                配置账号离线后的通知渠道、消息内容与自动连回策略。
+                配置账号离线通知、全量日志推送与自动连回策略。
               </p>
             </div>
             <BaseButton size="sm" :loading="offlineSaving" :disabled="offlineTesting" @click="handleSaveOffline">
-              保存离线设置
+              保存下线提醒
             </BaseButton>
           </div>
           <OfflineReminderCard
