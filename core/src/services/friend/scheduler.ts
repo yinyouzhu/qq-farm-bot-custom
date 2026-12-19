@@ -40,6 +40,7 @@ const {
 const {
     extractReplyFriends,
     clearAllInvalidKnownFriendGidCooldowns,
+    syncKnownFriendGidsFromFriends,
 } = require('./gid-manager');
 const {
     visitFriend,
@@ -717,6 +718,7 @@ async function acceptFriendsWithRetry(gids: number[]): Promise<void> {
     try {
         const reply: any = await acceptFriends(gids);
         const friends: any[] = reply.friends || [];
+        syncKnownFriendGidsFromFriends(friends.length > 0 ? friends : gids.map(gid => ({ gid })));
         if (friends.length > 0) {
             const names: string = friends.map((f: any) => f.name || f.remark || `GID:${toNum(f.gid)}`).join(', ');
             log('申请', `已同意 ${friends.length} 人: ${names}`);

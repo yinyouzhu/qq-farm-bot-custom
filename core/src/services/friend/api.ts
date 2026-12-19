@@ -32,10 +32,21 @@ async function fetchAllFriends(forceSync: boolean, priority: 'low' | 'normal'): 
     const isQQ: boolean = CONFIG.platform === 'qq';
     if (isQQ) {
         await syncKnownFriendGidsFromRecentVisitors(forceSync, priority);
-        const friendsFromKnownGids: any[] = await fetchQqFriendsByKnownGids(priority);
+        const friendsFromKnownGids: any[] = await fetchQqFriendsByKnownGids(priority, forceSync);
         if (friendsFromKnownGids.length > 0) {
-            syncKnownFriendGidsFromFriends(friendsFromKnownGids);
-            return buildFriendReply(friendsFromKnownGids);
+            let mergedFriends: any[] = friendsFromKnownGids;
+            if (forceSync) {
+                try {
+                    const legacyFriends: any[] = dedupeFriendsByGid(await fetchQqFriendsByLegacyMethod(priority));
+                    if (legacyFriends.length > 0) {
+                        mergedFriends = dedupeFriendsByGid([...friendsFromKnownGids, ...legacyFriends]);
+                    }
+                } catch {
+                    // 强刷时顺手探测 SyncAll/GetAll 兜底，失败不影响已查到的已知好友列表。
+                }
+            }
+            syncKnownFriendGidsFromFriends(mergedFriends);
+            return buildFriendReply(mergedFriends);
         }
 
         try {

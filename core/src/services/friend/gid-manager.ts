@@ -274,7 +274,7 @@ export async function fetchAllFriendsForScene(sceneId: 1 | 2, priority: 'low' | 
     return types.GetAllFriendsReply.decode(replyBody);
 }
 
-export async function fetchQqFriendsByKnownGids(priority: 'low' | 'normal' = 'normal'): Promise<any[]> {
+export async function fetchQqFriendsByKnownGids(priority: 'low' | 'normal' = 'normal', logMissing: boolean = false): Promise<any[]> {
     if (!types.GetGameFriendsRequest || !types.GetAllFriendsReply) {
         throw new Error('GetGameFriends 接口类型未加载');
     }
@@ -305,7 +305,23 @@ export async function fetchQqFriendsByKnownGids(priority: 'low' | 'normal' = 'no
         }
     }
 
-    return dedupeFriendsByGid(allFriends);
+    const deduped = dedupeFriendsByGid(allFriends);
+    if (logMissing) {
+        const returnedSet = new Set(deduped.map((friend: any) => toNum(friend && friend.gid)).filter((gid: number) => gid > 0));
+        const missingGids = knownGids.filter((gid: number) => !returnedSet.has(gid));
+        if (missingGids.length > 0) {
+            logWarn('好友', `GetGameFriends 本次查询 ${knownGids.length} 个已知 GID，服务端返回 ${deduped.length} 个，未返回 ${missingGids.length} 个: ${missingGids.join(', ')}`, {
+                module: 'friend',
+                event: '好友列表接口',
+                result: 'partial',
+                queriedCount: knownGids.length,
+                returnedCount: deduped.length,
+                missingGids,
+            });
+        }
+    }
+
+    return deduped;
 }
 
 export async function fetchQqFriendsByLegacyMethod(priority: 'low' | 'normal' = 'normal'): Promise<any[]> {
