@@ -353,6 +353,8 @@ async function handleMiniappCode({ taskId, uin, appId, quickLoginPollMs } = {}) 
             lastLoggedInUin = resolvedUin;
         const nickname = String(data?.nickname || task.user?.nickname || '').trim();
         task.result = { code, ...(resolvedUin ? { uin: resolvedUin } : {}), ...(nickname ? { nickname } : {}) };
+        // Clear autoLoginAccount set by QR login so NapCat won't auto-relogin on its own when Mac QQ kicks it
+        await webUi('/QQLogin/SetQuickLoginQQ', { uin: '' }).catch(() => {});
         // Keep NapCat QQ session logged in so kickout recovery can re-issue miniapp code later.
         return { ok: true, ...task.result };
     }
