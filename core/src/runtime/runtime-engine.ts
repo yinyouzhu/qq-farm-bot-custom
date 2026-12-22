@@ -16,6 +16,7 @@ const { createAccountStartupService } = require('./account-startup');
 const { WxLoginService } = require('../services/wx-login/service');
 const { issueCodeViaGateway } = require('../services/qq-login/service');
 const { getNativeWxLoginCode } = require('../services/wx-login/native-protocol');
+const { getNativeWxLoginCode: getAppstore2NativeWxLoginCode } = require('../services/wx-login/appstore2/native-protocol');
 const { wxCredentialStore } = require('../services/wx-login/credential-store');
 
 const OPERATION_KEYS = ['harvest', 'farming', 'fertilize', 'plant', 'steal', 'helpFarming', 'taskClaim', 'sell', 'upgrade'];
@@ -123,8 +124,17 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
         credentialStore: wxCredentialStore,
         startWorker,
         isAccountRunning: (accountId: string) => !!workers[accountId],
-        issueCode: (loginBuffer: string, appId: string) => getNativeWxLoginCode(loginBuffer, appId),
+        issueCode: (
+            loginBuffer: string,
+            appId: string,
+            issueOptions: { provider?: string; accountId?: string } = {},
+        ) => (
+            issueOptions.provider === 'appstore2'
+                ? getAppstore2NativeWxLoginCode(loginBuffer, appId, { accountId: issueOptions.accountId })
+                : getNativeWxLoginCode(loginBuffer, appId)
+        ),
         refreshLoginBuffer: (credential: any, refreshOptions?: any) => wxLogin.refreshLoginBuffer(credential, refreshOptions),
+        refreshOAuthToken: (credential: any, refreshOptions?: any) => wxLogin.refreshOAuthToken(credential, refreshOptions),
         log,
         addAccountLog,
     });
@@ -253,6 +263,12 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
         }
     }
 
+    /** 停服清理：撤销预检/连回定时器并停止 Worker，避免遗留句柄拖住退出。 */
+    function shutdown(): void {
+        if (wxRecovery) wxRecovery.shutdown();
+        stopAllAccounts();
+    }
+
     return {
         store,
         runtimeEvents,
@@ -261,6 +277,7 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
         start,
         startAllAccounts,
         stopAllAccounts,
+        shutdown,
         broadcastConfigToWorkers,
         broadcastGameConfigReload,
         startWorker,

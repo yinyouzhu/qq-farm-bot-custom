@@ -9,6 +9,7 @@ import AccountFeatureSettings from '@/components/settings/AccountFeatureSettings
 import AccountSettingsTab from '@/components/settings/AccountSettingsTab.vue'
 import LogReminderCard from '@/components/settings/LogReminderCard.vue'
 import OfflineReminderCard from '@/components/settings/OfflineReminderCard.vue'
+import PasswordSettingsCard from '@/components/settings/PasswordSettingsCard.vue'
 import QqKickoutReloginCard from '@/components/settings/QqKickoutReloginCard.vue'
 import QqLoginSettingsCard from '@/components/settings/QqLoginSettingsCard.vue'
 import WxKickoutReloginCard from '@/components/settings/WxKickoutReloginCard.vue'
@@ -478,6 +479,8 @@ onMounted(async () => {
             :token-file-detected="napCatTokenFileDetected"
             @save="saveQqLoginConfig"
           />
+
+          <PasswordSettingsCard />
         </div>
       </div>
     </div>

@@ -212,12 +212,12 @@ async function openDropdown(focusFirst = true) {
   await nextTick()
   updateDropdownPos()
   if (focusFirst)
-    menuSurface.value?.querySelector<HTMLElement>('button')?.focus()
+    menuSurface.value?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
 }
 
 function closeDropdown() {
   showAccountDropdown.value = false
-  triggerRef.value?.focus()
+  triggerRef.value?.focus({ preventScroll: true })
 }
 
 function toggleDropdown() {
@@ -248,13 +248,6 @@ function updateDropdownPos() {
     left,
     width,
   }
-}
-
-function onMenuFocusout(event: FocusEvent) {
-  const next = event.relatedTarget as Node | null
-  // Safari 点击按钮时不会聚焦按钮，relatedTarget 为 null；此时不能提前关闭，否则会吞掉 click 事件。
-  if (next instanceof Node && !menuSurface.value?.contains(next) && !triggerRef.value?.contains(next))
-    showAccountDropdown.value = false
 }
 
 function selectAccount(acc: any) {
@@ -322,7 +315,6 @@ async function handleAccountSaved() {
         @mouseenter="cancelHoverClose"
         @mouseleave="onHoverLeave"
         @keydown.escape.stop.prevent="closeDropdown"
-        @focusout="onMenuFocusout"
       >
         <div class="custom-scrollbar max-h-72 overflow-y-auto">
           <template v-if="accounts.length > 0">
