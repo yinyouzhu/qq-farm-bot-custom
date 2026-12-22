@@ -15,6 +15,7 @@ let cachedWebUiCredential = '';
 let cachedWebUiToken = '';
 const tasks = new Map();
 let activeTaskId = '';
+let lastLoggedInUin = '';
 
 function readNapCatToken() {
     if (EXPLICIT_NAPCAT_TOKEN)
@@ -255,6 +256,7 @@ async function handleQueryStatus({ taskId } = {}) {
             const uin = String(info?.uin || info?.user_id || info?.qq || '').trim();
             const nickname = String(info?.nickname || info?.nick || info?.name || '').trim();
             if (uin) {
+                lastLoggedInUin = uin;
                 task.user = { uin, nickname };
                 task.status = 'confirmed';
             }
@@ -283,7 +285,45 @@ async function waitForPluginReady(maxAttempts = 40) {
     return false;
 }
 
-async function handleMiniappCode({ taskId, uin, appId } = {}) {
+async function tryQuickLogin(requestedUin, maxWaitAttempts = 75, pollIntervalMs = 1000) {
+    let targetUin = String(requestedUin || lastLoggedInUin || '').trim();
+    if (!targetUin) {
+        try {
+            const listRes = await webUi('/QQLogin/GetQuickLoginList');
+            const arr = Array.isArray(listRes?.list)
+                ? listRes.list
+                : (Array.isArray(listRes?.data) ? listRes.data : []);
+            const first = arr.find((item) => item && (item.uin || item.qq));
+            if (first)
+                targetUin = String(first.uin || first.qq || '').trim();
+        }
+        catch {}
+    }
+    if (!targetUin)
+        return { ok: false, reason: '未找到可用的快速登录 QQ 号，请先扫码登录一次' };
+
+    try {
+        await webUi('/QQLogin/SetQuickLoginQQ', { uin: targetUin });
+    }
+    catch (error) {
+        return { ok: false, reason: `发起快速登录失败: ${String(error?.message || error || 'unknown')}` };
+    }
+
+    for (let i = 0; i < maxWaitAttempts; i += 1) {
+        await sleep(pollIntervalMs);
+        try {
+            const state = await webUi('/QQLogin/CheckLoginStatus');
+            if (state?.isLogin === true) {
+                lastLoggedInUin = targetUin;
+                return { ok: true, uin: targetUin };
+            }
+        }
+        catch {}
+    }
+    return { ok: false, reason: '等待手机 QQ 确认快速登录超时，请重试或重新扫码' };
+}
+
+async function handleMiniappCode({ taskId, uin, appId, quickLoginPollMs } = {}) {
     const targetAppId = String(appId || QQ_MINIAPP_APP_ID).trim() || QQ_MINIAPP_APP_ID;
     const id = String(taskId || '').trim();
 
@@ -309,25 +349,35 @@ async function handleMiniappCode({ taskId, uin, appId } = {}) {
             return { ok: false, code: 'MINIAPP_CODE_FAILED', error: String(data?.error || 'NapCat 未返回小程序授权 Code') };
 
         const resolvedUin = String(data?.uin || task.user?.uin || '').trim();
+        if (resolvedUin)
+            lastLoggedInUin = resolvedUin;
         const nickname = String(data?.nickname || task.user?.nickname || '').trim();
         task.result = { code, ...(resolvedUin ? { uin: resolvedUin } : {}), ...(nickname ? { nickname } : {}) };
         // Keep NapCat QQ session logged in so kickout recovery can re-issue miniapp code later.
         return { ok: true, ...task.result };
     }
 
-    // Kickout recovery path (no taskId): reuse persistent NapCat session
-    const state = await webUi('/QQLogin/CheckLoginStatus');
-    if (state?.isLogin !== true)
-        return { ok: false, code: 'LOGIN_REQUIRED', error: '常驻 NapCat QQ 当前未在线，无法自动取码' };
+    // Kickout recovery path (no taskId): reuse persistent NapCat session, or trigger quick-login popup on Phone QQ
+    const requestedUin = String(uin || '').trim();
+    let state = await webUi('/QQLogin/CheckLoginStatus');
+    let usedQuickLogin = false;
+    if (state?.isLogin !== true) {
+        const pollMs = Number.isFinite(Number(quickLoginPollMs)) && Number(quickLoginPollMs) > 0 ? Number(quickLoginPollMs) : 1000;
+        const quick = await tryQuickLogin(requestedUin, 75, pollMs);
+        if (!quick.ok)
+            return { ok: false, code: 'LOGIN_REQUIRED', error: quick.reason || '常驻 NapCat QQ 当前未在线，无法自动取码' };
+        usedQuickLogin = true;
+    }
 
     const info = await webUi('/QQLogin/GetQQLoginInfo').catch(() => ({}));
     const currentUin = String(info?.uin || info?.user_id || info?.qq || '').trim();
     const nickname = String(info?.nickname || info?.nick || info?.name || '').trim();
-    const requestedUin = String(uin || '').trim();
+    if (currentUin)
+        lastLoggedInUin = currentUin;
     if (requestedUin && currentUin && requestedUin !== currentUin)
         return { ok: false, code: 'UIN_MISMATCH', error: `常驻 NapCat 当前登录 QQ (${currentUin}) 与目标账号 (${requestedUin}) 不一致` };
 
-    const ready = await waitForPluginReady(10);
+    const ready = await waitForPluginReady(usedQuickLogin ? 40 : 10);
     if (!ready)
         return { ok: false, code: 'WORKFLOW_BUSY', error: 'NapCat 小程序插件尚未就绪' };
 
