@@ -107,6 +107,8 @@ function napCatErrorMessage(data: any): string {
         case 'TASK_EXPIRED':
             return 'QQ 登录任务已过期，请重新获取二维码';
         default:
+            if (data?.error)
+                return String(data.error);
             return `NapCat 接口返回失败${errorCode ? `（${errorCode}）` : ''}`;
     }
 }
@@ -115,16 +117,16 @@ function normalizeTask(raw: any): QqLoginTask {
     const task = (raw?.task && typeof raw.task === 'object') ? raw.task : {};
     const taskId = String(task.id || '').trim();
     const status = String(task.status || '').trim() as QqLoginTaskStatus;
-    const qrImage = String(task.qrImage || '').trim();
+    const rawQrImage = String(task.qrImage || '').trim();
     const expiresAt = Number(task.expiresAt);
     if (!taskId)
         throw new Error('NapCat 返回的登录任务无效');
-    if (!qrImage)
+    if (!rawQrImage)
         throw new Error('NapCat 未返回登录二维码');
     return {
         taskId,
         status,
-        qrImage,
+        qrImage: formatQrImage(rawQrImage),
         expiresAt: Number.isFinite(expiresAt) ? expiresAt : 0,
     };
 }

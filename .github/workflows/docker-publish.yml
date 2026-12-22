@@ -51,6 +51,17 @@ jobs:
           cache-from: type=gha,scope=napcat
           cache-to: type=gha,scope=napcat,mode=max
 
+      - name: Build and push qq-farm-napcat-gateway
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: napcat-gateway/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/yinyouzhu/qq-farm-napcat-gateway:latest
+          cache-from: type=gha,scope=napcat-gateway
+          cache-to: type=gha,scope=napcat-gateway,mode=max
+
   deploy:
     needs: build-and-push
     runs-on: ubuntu-latest

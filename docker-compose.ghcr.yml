@@ -54,6 +54,27 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  napcat-gateway:
+    profiles: ["napcat"]
+    image: ghcr.io/yinyouzhu/qq-farm-napcat-gateway:latest
+    container_name: qq-farm-napcat-gateway
+    restart: unless-stopped
+    depends_on:
+      - napcat
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - PORT=3008
+      - NAPCAT_WEBUI_URL=http://napcat:6099
+      - NAPCAT_TOKEN_FILE=/app/napcat-auth/token
+      - GATEWAY_SIGNATURE=${GATEWAY_SIGNATURE:-}
+    volumes:
+      - napcat-auth:/app/napcat-auth:ro
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 volumes:
   qq-farm-data:
     name: qq-farm-data
