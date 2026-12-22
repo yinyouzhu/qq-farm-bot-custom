@@ -11,8 +11,10 @@ const { createLogReminderService } = require('./log-reminder');
 const { createRuntimeState } = require('./runtime-state');
 const { createWorkerManager } = require('./worker-manager');
 const { createWxKickoutRecoveryService } = require('./wx-kickout-recovery');
+const { createQqKickoutRecoveryService } = require('./qq-kickout-recovery');
 const { createAccountStartupService } = require('./account-startup');
 const { WxLoginService } = require('../services/wx-login/service');
+const { issueCodeViaGateway } = require('../services/qq-login/service');
 const { getNativeWxLoginCode } = require('../services/wx-login/native-protocol');
 const { wxCredentialStore } = require('../services/wx-login/credential-store');
 
@@ -80,6 +82,7 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
 
     const wxLogin = new WxLoginService();
     let wxRecovery: any = null;
+    let qqRecovery: any = null;
 
     const { startWorker, stopWorker, restartWorker, callWorkerApi } = createWorkerManager({
         fork,
@@ -109,8 +112,9 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
             if (onLog) onLog(entry, accountId, accountName);
         },
         onTerminalEvent: (accountId: string, kind: 'kickout' | 'ws_400' | 'disconnect', payload: any) => {
-            if (!wxRecovery) return false;
-            return wxRecovery.onTerminalEvent(accountId, kind, payload);
+            const wxHandled = wxRecovery ? wxRecovery.onTerminalEvent(accountId, kind, payload) : false;
+            if (wxHandled) return true;
+            return qqRecovery ? qqRecovery.onTerminalEvent(accountId, kind, payload) : false;
         },
     });
 
@@ -121,6 +125,15 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
         isAccountRunning: (accountId: string) => !!workers[accountId],
         issueCode: (loginBuffer: string, appId: string) => getNativeWxLoginCode(loginBuffer, appId),
         refreshLoginBuffer: (credential: any, refreshOptions?: any) => wxLogin.refreshLoginBuffer(credential, refreshOptions),
+        log,
+        addAccountLog,
+    });
+
+    qqRecovery = createQqKickoutRecoveryService({
+        store,
+        startWorker,
+        isAccountRunning: (accountId: string) => !!workers[accountId],
+        issueCodeViaGateway,
         log,
         addAccountLog,
     });
@@ -155,12 +168,23 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
         startWorker,
         stopWorker,
         restartWorker,
-        onManualStart: (accountId: string) => wxRecovery?.onManualStart(accountId),
-        onManualStop: (accountId: string) => wxRecovery?.onManualStop(accountId),
-        onAccountDeleted: (accountId: string) => wxRecovery?.forgetAccount(accountId),
+        onManualStart: (accountId: string) => {
+            wxRecovery?.onManualStart(accountId);
+            qqRecovery?.onManualStart(accountId);
+        },
+        onManualStop: (accountId: string) => {
+            wxRecovery?.onManualStop(accountId);
+            qqRecovery?.onManualStop(accountId);
+        },
+        onAccountDeleted: (accountId: string) => {
+            wxRecovery?.forgetAccount(accountId);
+            qqRecovery?.forgetAccount(accountId);
+        },
         onWxCredentialBound: (accountId: string) => wxRecovery?.bindCredential(accountId),
         onWxReloginConfigChanged: () => wxRecovery?.rescheduleAll(),
         getWxRecoveryStatus: (accountId: string) => wxRecovery?.getStatus(accountId) || null,
+        onQqReloginConfigChanged: () => qqRecovery?.onConfigChanged(),
+        getQqRecoveryStatus: (accountId: string) => qqRecovery?.getStatus(accountId) || null,
         prepareAccountForStart: (accountId: string, prepareOptions?: any) => accountStartup.prepareAccountForStart(accountId, prepareOptions),
     });
 

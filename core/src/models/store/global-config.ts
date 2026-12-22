@@ -140,6 +140,7 @@ function normalizeLoginSettings(input: unknown): LoginSettings {
         napCatEndpoint: typeof src.napCatEndpoint === 'string' ? src.napCatEndpoint.trim() : DEFAULT_LOGIN_SETTINGS.napCatEndpoint,
         napCatSignature: typeof src.napCatSignature === 'string' ? src.napCatSignature.trim() : DEFAULT_LOGIN_SETTINGS.napCatSignature,
         wxKickoutRelogin: normalizeWxKickoutRelogin(src.wxKickoutRelogin),
+        qqKickoutRelogin: normalizeWxKickoutRelogin({ ...DEFAULT_LOGIN_SETTINGS.qqKickoutRelogin, ...(src.qqKickoutRelogin || {}) }),
     };
 }
 
@@ -155,6 +156,9 @@ function setLoginSettings(cfg: Partial<LoginSettings> | undefined): LoginSetting
     }
     if (cfg?.wxKickoutRelogin && typeof cfg.wxKickoutRelogin === 'object') {
         merged.wxKickoutRelogin = { ...current.wxKickoutRelogin, ...cfg.wxKickoutRelogin };
+    }
+    if (cfg?.qqKickoutRelogin && typeof cfg.qqKickoutRelogin === 'object') {
+        merged.qqKickoutRelogin = { ...(current.qqKickoutRelogin || DEFAULT_LOGIN_SETTINGS.qqKickoutRelogin), ...cfg.qqKickoutRelogin };
     }
     const next = normalizeLoginSettings(merged);
     if (next.qqQrLogin) {

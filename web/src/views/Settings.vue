@@ -9,12 +9,14 @@ import AccountFeatureSettings from '@/components/settings/AccountFeatureSettings
 import AccountSettingsTab from '@/components/settings/AccountSettingsTab.vue'
 import LogReminderCard from '@/components/settings/LogReminderCard.vue'
 import OfflineReminderCard from '@/components/settings/OfflineReminderCard.vue'
+import QqKickoutReloginCard from '@/components/settings/QqKickoutReloginCard.vue'
 import QqLoginSettingsCard from '@/components/settings/QqLoginSettingsCard.vue'
 import WxKickoutReloginCard from '@/components/settings/WxKickoutReloginCard.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import SegmentedTabs from '@/components/ui/SegmentedTabs.vue'
 import { useAccountSettings } from '@/composables/settings/useAccountSettings'
 import { useAutomationSettings } from '@/composables/settings/useAutomationSettings'
+import { useQqKickoutRelogin } from '@/composables/settings/useQqKickoutRelogin'
 import { useQqLoginConfig } from '@/composables/settings/useQqLoginConfig'
 import { useStrategySettings } from '@/composables/settings/useStrategySettings'
 import { useUserSettings } from '@/composables/settings/useUserSettings'
@@ -156,6 +158,15 @@ const {
   loadWxKickoutRelogin,
   saveWxKickoutRelogin,
 } = useWxKickoutRelogin({ currentAccountId, showAlert })
+
+const {
+  qqKickoutReloginConfig,
+  qqKickoutReloginStatus,
+  qqKickoutReloginError,
+  qqKickoutReloginSaving,
+  loadQqKickoutRelogin,
+  saveQqKickoutRelogin,
+} = useQqKickoutRelogin({ currentAccountId, showAlert })
 
 const {
   qqLoginConfig,
@@ -305,6 +316,7 @@ onMounted(async () => {
   await fetchAccounts()
   selectFirstAccountIfNeeded()
   await loadWxKickoutRelogin()
+  await loadQqKickoutRelogin()
   await loadQqLoginConfig()
   if (currentAccountId.value) {
     await loadStrategyData()
@@ -424,6 +436,13 @@ onMounted(async () => {
             :error="wxKickoutReloginError"
             :saving="wxKickoutReloginSaving"
             @save="saveWxKickoutRelogin"
+          />
+          <QqKickoutReloginCard
+            v-model:config="qqKickoutReloginConfig"
+            :status="qqKickoutReloginStatus"
+            :error="qqKickoutReloginError"
+            :saving="qqKickoutReloginSaving"
+            @save="saveQqKickoutRelogin"
           />
         </div>
 

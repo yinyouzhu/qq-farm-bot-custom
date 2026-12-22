@@ -545,10 +545,34 @@ async function cancelLoginTask(taskId: string): Promise<void> {
     await cancelDirectLoginTask(settings, id);
 }
 
+async function issueCodeViaGateway(opts: { uin?: string } = {}): Promise<QqMiniappLoginResult> {
+    const settings = store.getLoginSettings ? store.getLoginSettings() : null;
+    if (!settings || resolveMode(settings) !== 'gateway')
+        throw new Error('QQ 自动连回仅支持外部桥接网关模式');
+    if (!settings.napCatEndpoint || !settings.napCatSignature)
+        throw new Error('请先配置外部桥接网关地址和接口签名');
+
+    const uin = String(opts.uin || '').trim();
+    const data = await requestNapCatGateway(settings, '/api/qq/miniapp/code', {
+        appId: QQ_MINIAPP_APP_ID,
+        ...(uin ? { uin } : {}),
+    });
+    const code = String(data?.code || '').trim();
+    if (!code)
+        throw new Error('外部桥接网关未返回小程序授权 Code');
+    const nickname = typeof data?.nickname === 'string' ? data.nickname.trim() : '';
+    const returnedUin = String(data?.uin || data?.self_id || data?.user_id || uin).trim();
+    const result: QqMiniappLoginResult = { code };
+    if (nickname) result.nickname = nickname;
+    if (returnedUin) result.uin = returnedUin;
+    return result;
+}
+
 export {
     cancelLoginTask,
     createLoginTask,
     getMiniappCode,
+    issueCodeViaGateway,
     QQ_MINIAPP_APP_ID,
     queryLoginStatus,
 };

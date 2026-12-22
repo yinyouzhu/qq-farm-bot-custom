@@ -643,7 +643,7 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
         try {
             const body = (req.body && typeof req.body === 'object') ? req.body : {};
             const patch: Record<string, any> = {};
-            for (const key of ['wechatQrLogin', 'qqQrLogin', 'napCatMode', 'napCatEndpoint', 'napCatSignature', 'wxKickoutRelogin']) {
+            for (const key of ['wechatQrLogin', 'qqQrLogin', 'napCatMode', 'napCatEndpoint', 'napCatSignature', 'wxKickoutRelogin', 'qqKickoutRelogin']) {
                 if (Object.hasOwn(body, key)) patch[key] = body[key];
             }
             const loginSettings = store.setLoginSettings
@@ -651,6 +651,9 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
                 : fallbackLoginSettings;
             if (Object.hasOwn(patch, 'wxKickoutRelogin') && typeof ctx.provider.onWxReloginConfigChanged === 'function') {
                 ctx.provider.onWxReloginConfigChanged();
+            }
+            if ((Object.hasOwn(patch, 'qqKickoutRelogin') || Object.hasOwn(patch, 'napCatMode') || Object.hasOwn(patch, 'napCatEndpoint') || Object.hasOwn(patch, 'napCatSignature')) && typeof ctx.provider.onQqReloginConfigChanged === 'function') {
+                ctx.provider.onQqReloginConfigChanged();
             }
             res.json({ ok: true, data: loginSettings });
         } catch (e: any) {
@@ -682,6 +685,30 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
                     delayMinutes: DEFAULT_WX_KICKOUT_RELOGIN.delayMinutes,
                     dailyLimit: DEFAULT_WX_KICKOUT_RELOGIN.dailyLimit,
                     validUntil: DEFAULT_WX_KICKOUT_RELOGIN.validUntil,
+                },
+            });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
+    app.get('/api/settings/qq-reconnect/status', (req: Request, res: Response) => {
+        try {
+            const accountId = getAccId(ctx, req);
+            const status = typeof ctx.provider.getQqRecoveryStatus === 'function'
+                ? ctx.provider.getQqRecoveryStatus(accountId)
+                : null;
+            res.json({
+                ok: true,
+                data: status || {
+                    enabled: false,
+                    gatewayReady: false,
+                    isQqAccount: false,
+                    pending: false,
+                    nextRunAt: 0,
+                    attemptsToday: 0,
+                    failures: 0,
+                    blocked: false,
                 },
             });
         } catch (e: any) {

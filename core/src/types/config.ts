@@ -232,6 +232,7 @@ export interface LoginSettings {
   napCatEndpoint: string;
   napCatSignature: string;
   wxKickoutRelogin: WxKickoutReloginConfig;
+  qqKickoutRelogin?: WxKickoutReloginConfig;
 }
 
 export interface DeviceInfo {

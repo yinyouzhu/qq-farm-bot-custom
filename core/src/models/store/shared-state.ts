@@ -90,6 +90,12 @@ const DEFAULT_LOGIN_SETTINGS: LoginSettings = {
         dailyLimit: 5,
         validUntil: '',
     },
+    qqKickoutRelogin: {
+        enabled: false,
+        delayMinutes: 0,
+        dailyLimit: 5,
+        validUntil: '',
+    },
 };
 
 function normalizeAccountConfig(input: unknown, fallback: AccountConfig = accountFallbackConfig): AccountConfig {

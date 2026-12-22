@@ -26,6 +26,8 @@ interface DataProviderOptions {
     onWxCredentialBound?: (accountId: string, status: any) => void;
     onWxReloginConfigChanged?: () => void;
     getWxRecoveryStatus?: (accountId: string) => any;
+    onQqReloginConfigChanged?: () => void;
+    getQqRecoveryStatus?: (accountId: string) => any;
     prepareAccountForStart?: (accountId: string, options?: any) => Promise<any | null>;
 }
 
@@ -54,6 +56,8 @@ function createDataProvider(options: DataProviderOptions) {
         onWxCredentialBound,
         onWxReloginConfigChanged,
         getWxRecoveryStatus,
+        onQqReloginConfigChanged,
+        getQqRecoveryStatus,
         prepareAccountForStart,
     } = options;
 
@@ -684,6 +688,14 @@ function createDataProvider(options: DataProviderOptions) {
 
         getWxRecoveryStatus: (accountId: string) => (
             typeof getWxRecoveryStatus === 'function' ? getWxRecoveryStatus(accountId) : null
+        ),
+
+        onQqReloginConfigChanged: () => {
+            if (typeof onQqReloginConfigChanged === 'function') onQqReloginConfigChanged();
+        },
+
+        getQqRecoveryStatus: (accountId: string) => (
+            typeof getQqRecoveryStatus === 'function' ? getQqRecoveryStatus(accountId) : null
         ),
 
         isAccountRunning: (accountRef: string) => {
