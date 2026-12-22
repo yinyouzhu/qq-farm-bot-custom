@@ -304,6 +304,8 @@ async function tryQuickLogin(requestedUin, maxWaitAttempts = 75, pollIntervalMs 
 
     try {
         await webUi('/QQLogin/SetQuickLoginQQ', { uin: targetUin });
+        // Restart NapCat so it reads autoLoginAccount and initiates quick-login
+        await webUi('/QQLogin/RestartNapCat').catch(() => {});
     }
     catch (error) {
         return { ok: false, reason: `发起快速登录失败: ${String(error?.message || error || 'unknown')}` };
