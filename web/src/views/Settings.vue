@@ -431,20 +431,6 @@ onMounted(async () => {
             @test="handleTestLogReminder"
             @save="handleSaveLogReminder"
           />
-          <WxKickoutReloginCard
-            v-model:config="wxKickoutReloginConfig"
-            :status="wxKickoutReloginStatus"
-            :error="wxKickoutReloginError"
-            :saving="wxKickoutReloginSaving"
-            @save="saveWxKickoutRelogin"
-          />
-          <QqKickoutReloginCard
-            v-model:config="qqKickoutReloginConfig"
-            :status="qqKickoutReloginStatus"
-            :error="qqKickoutReloginError"
-            :saving="qqKickoutReloginSaving"
-            @save="saveQqKickoutRelogin"
-          />
         </div>
 
         <div v-else-if="activeTab === 'system'" class="space-y-5">
@@ -478,6 +464,22 @@ onMounted(async () => {
             :saving="qqLoginSaving"
             :token-file-detected="napCatTokenFileDetected"
             @save="saveQqLoginConfig"
+          />
+
+          <WxKickoutReloginCard
+            v-model:config="wxKickoutReloginConfig"
+            :status="wxKickoutReloginStatus"
+            :error="wxKickoutReloginError"
+            :saving="wxKickoutReloginSaving"
+            @save="saveWxKickoutRelogin"
+          />
+
+          <QqKickoutReloginCard
+            v-model:config="qqKickoutReloginConfig"
+            :status="qqKickoutReloginStatus"
+            :error="qqKickoutReloginError"
+            :saving="qqKickoutReloginSaving"
+            @save="saveQqKickoutRelogin"
           />
 
           <PasswordSettingsCard />

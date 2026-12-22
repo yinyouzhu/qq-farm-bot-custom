@@ -4,7 +4,7 @@ const test = require('node:test');
 const { createQqKickoutRecoveryService } = require('../dist/runtime/qq-kickout-recovery');
 
 test('qqKickoutRecovery schedules and restarts QQ account via external gateway on kickout', async () => {
-    const accounts = [{ id: '1', name: '大熊', platform: 'qq', uin: '365225174', code: 'old-code' }];
+    const accounts = [{ id: '1', name: '测试QQ', platform: 'qq', uin: '10086', code: 'old-code' }];
     const started = [];
     let scheduledCb = null;
 
@@ -32,8 +32,8 @@ test('qqKickoutRecovery schedules and restarts QQ account via external gateway o
         },
         isAccountRunning: () => false,
         issueCodeViaGateway: async ({ uin }) => {
-            assert.equal(uin, '365225174');
-            return { code: 'fresh-code-999', uin: '365225174', nickname: '大熊' };
+            assert.equal(uin, '10086');
+            return { code: 'fresh-code-999', uin: '10086', nickname: '测试QQ' };
         },
         scheduler: {
             setTimeoutTask: (_name, _delay, fn) => { scheduledCb = fn; },
