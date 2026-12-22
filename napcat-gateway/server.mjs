@@ -391,6 +391,10 @@ async function handleMiniappCode({ taskId, uin, appId, quickLoginPollMs } = {}) 
 
     const resolvedUin = String(data?.uin || currentUin || requestedUin || '').trim();
     const resolvedNick = String(data?.nickname || nickname || '').trim();
+    if (usedQuickLogin) {
+        // Clear autoLoginAccount in NapCat webui.json so NapCat won't auto-relogin on its own when Mac QQ kicks it
+        await webUi('/QQLogin/SetQuickLoginQQ', { uin: '' }).catch(() => {});
+    }
     return {
         ok: true,
         code,
@@ -468,6 +472,7 @@ export async function handleGatewayRequest(req, res) {
 
     try {
         const body = await readJsonBody(req);
+        console.log(`[napcat-gateway] ${urlPath} uin=${body?.uin || ''} taskId=${body?.taskId ? 'yes' : 'no'}`);
         if (urlPath === '/api/qq/login/qrcode')
             return sendJson(res, 200, await handleCreateQrCode(body));
         if (urlPath === '/api/qq/login/status')

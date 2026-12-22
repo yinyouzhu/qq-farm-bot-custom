@@ -111,14 +111,15 @@ test('napcat-gateway handles signature auth, QR login, and kickout code reissue'
 
         // Quick-login fallback when NapCat was kicked offline (isLoggedIn = false)
         isLoggedIn = false;
-        let quickLoginCalledFor = '';
+        const quickLoginCalls = [];
         const prevFetch = globalThis.fetch;
         globalThis.fetch = async (url, init = {}) => {
             if (String(url).endsWith('/api/QQLogin/SetQuickLoginQQ')) {
                 const body = JSON.parse(init.body || '{}');
-                quickLoginCalledFor = body.uin;
+                quickLoginCalls.push(body.uin);
                 // Simulate user tapping "Allow Login" on Phone QQ on the next poll
-                setTimeout(() => { isLoggedIn = true; }, 5);
+                if (body.uin)
+                    setTimeout(() => { isLoggedIn = true; }, 5);
                 return { ok: true, status: 200, text: async () => JSON.stringify({ code: 0, data: {} }) };
             }
             return prevFetch(url, init);
@@ -128,7 +129,7 @@ test('napcat-gateway handles signature auth, QR login, and kickout code reissue'
             appId: '1112386029',
             quickLoginPollMs: 10,
         });
-        assert.equal(quickLoginCalledFor, '10086');
+        assert.deepEqual(quickLoginCalls, ['10086', '']);
         assert.equal(quickReissue.data.ok, true);
         assert.equal(quickReissue.data.code, 'code-1112386029');
     }

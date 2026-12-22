@@ -62,6 +62,7 @@ let obj = { host: "::", port: 6099, loginRate: 10 };
 try { obj = JSON.parse(fs.readFileSync(src, "utf8")); } catch {}
 if (!obj || typeof obj !== "object" || Array.isArray(obj)) obj = { host: "::", port: 6099, loginRate: 10 };
 obj.token = process.env.NAPCAT_TOKEN || "";
+obj.autoLoginAccount = "";
 fs.writeFileSync(dst, JSON.stringify(obj, null, 2) + "\n", { mode: 0o600 });
 ' "$webui_config" "$webui_config.tmp"
 mv "$webui_config.tmp" "$webui_config"
