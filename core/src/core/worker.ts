@@ -143,6 +143,7 @@ let ranchRoutineQueued = false;
 let initialFarmCheckDone = false;
 let initialFriendCheckDone = false;
 let ranchDeferredUntil = 0;
+let ranchStarvedSince = 0;
 
 function ranchNextRunAt(): number {
     // 首轮农场和好友巡查先完成；长好友轮次的访问间隔也不插入场景切换。
@@ -185,21 +186,29 @@ function runRanchRoutine(detached = false): Promise<void> {
     ranchRoutineQueued = true;
     return runExclusiveAutomationTask('ranch_routine', async () => {
         if (!session.loginReady || generation !== session.runtimeGeneration) return;
-        // 排队期间农场可能已到期，拿到锁后重新判断，避免空切一次牧场。
-        if (farmTaskRunning || friendTaskRunning || Date.now() >= Math.min(nextFarmRunAt, nextFriendRunAt)) return;
+        const state = ranchAutomation.getRoutineState();
+        if (state.doneToday || Date.now() < state.nextCheckAt) {
+            ranchStarvedSince = 0;
+            return;
+        }
+        const now = Date.now();
+        if (!ranchStarvedSince) ranchStarvedSince = now;
+        const starved = now - ranchStarvedSince >= 15_000;
+        // 排队期间农场可能已到期，拿到锁后重新判断；但若高频农场/好友已导致牧场饿死 >=15s，则保底放行一次 5 秒切片。
+        if (farmTaskRunning || friendTaskRunning || (!starved && now >= Math.min(nextFarmRunAt, nextFriendRunAt))) return;
         const deferMs = nextBusinessTickDeferMs('ranch');
         if (deferMs > 0) {
-            ranchDeferredUntil = Date.now() + deferMs;
+            ranchDeferredUntil = now + deferMs;
             return;
         }
-        if (!isGatewayIdleForLowPriority(getGatewayLoad())) {
-            ranchDeferredUntil = Date.now() + 1000;
+        if (!starved && !isGatewayIdleForLowPriority(getGatewayLoad())) {
+            ranchDeferredUntil = now + 1000;
             return;
         }
-        const state = ranchAutomation.getRoutineState();
-        if (state.doneToday || Date.now() < state.nextCheckAt) return;
+        ranchStarvedSince = 0;
+        const minSliceUntil = Date.now() + 5000;
         await runWithRequestClass('friend', () => ranchAutomation.run({
-            farmDeadline: () => Math.min(nextFarmRunAt, friendTaskRunning ? Date.now() : nextFriendRunAt),
+            farmDeadline: () => Math.max(minSliceUntil, Math.min(nextFarmRunAt, friendTaskRunning ? Date.now() : nextFriendRunAt)),
             canContinue: () => session.loginReady && generation === session.runtimeGeneration && isGatewayHealthyForBusiness(getGatewayLoad()),
         }));
     }, { detached }).finally(() => {
@@ -484,6 +493,7 @@ function startUnifiedScheduler(): void {
     initialFarmCheckDone = false;
     initialFriendCheckDone = false;
     ranchDeferredUntil = 0;
+    ranchStarvedSince = 0;
     businessBackoffMs.ranch = 0;
     unifiedSchedulerRunning = true;
     resetUnifiedSchedule();
