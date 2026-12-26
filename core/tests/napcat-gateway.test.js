@@ -133,9 +133,29 @@ test('napcat-gateway handles signature auth, QR login, and kickout code reissue'
             quickLoginPollMs: 10,
         });
         assert.equal(restartCalled, true);
-        assert.deepEqual(quickLoginCalls, ['10086', '']);
+        assert.deepEqual(quickLoginCalls, ['10086', '', '']);
         assert.equal(quickReissue.data.ok, true);
         assert.equal(quickReissue.data.code, 'code-1112386029');
+
+        // loginPhase === 'offline' recovery when fetching QR code
+        let loginPhase = 'offline';
+        let offlineRestartCount = 0;
+        const prevFetch2 = globalThis.fetch;
+        globalThis.fetch = async (url, init = {}) => {
+            if (String(url).endsWith('/api/QQLogin/CheckLoginStatus')) {
+                return { ok: true, status: 200, text: async () => JSON.stringify({ code: 0, data: { isLogin: false, isOffline: false, loginPhase } }) };
+            }
+            if (String(url).endsWith('/api/QQLogin/RestartNapCat')) {
+                offlineRestartCount += 1;
+                loginPhase = 'waiting_qrcode';
+                return { ok: true, status: 200, text: async () => JSON.stringify({ code: 0, data: {} }) };
+            }
+            return prevFetch2(url, init);
+        };
+        const qrAfterOffline = await invoke(handleGatewayRequest, 'POST', '/api/qq/login/qrcode', sigHeader, { refresh: false });
+        assert.equal(offlineRestartCount, 1);
+        assert.equal(qrAfterOffline.data.ok, true);
+        assert.equal(qrAfterOffline.data.task.status, 'waiting_scan');
     }
     finally {
         globalThis.fetch = originalFetch;

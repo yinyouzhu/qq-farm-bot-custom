@@ -177,6 +177,18 @@ function toPublicTask(task) {
     };
 }
 
+async function ensureQrReadyState() {
+    for (let i = 0; i < 20; i += 1) {
+        try {
+            const state = await webUi('/QQLogin/CheckLoginStatus');
+            if (state?.loginPhase === 'waiting_qrcode' || state?.qrcodeurl)
+                return;
+        }
+        catch {}
+        await sleep(500);
+    }
+}
+
 async function handleCreateQrCode({ refresh = false } = {}) {
     const current = tasks.get(activeTaskId);
     const hadPrevious = Boolean(current);
@@ -185,17 +197,24 @@ async function handleCreateQrCode({ refresh = false } = {}) {
         activeTaskId = '';
     }
 
+    let needRestartForOffline = false;
     try {
         const state = await webUi('/QQLogin/CheckLoginStatus');
         if (hasQqSession(state))
             await logoutNapCat();
+        else if (state?.loginPhase === 'offline')
+            needRestartForOffline = true;
     }
     catch (error) {
         if (/QQ Is Logined/i.test(String(error?.message || '')))
             await logoutNapCat();
     }
 
-    if (refresh || hadPrevious) {
+    if (needRestartForOffline) {
+        await webUi('/QQLogin/RestartNapCat').catch(() => {});
+        await ensureQrReadyState();
+    }
+    else if (refresh || hadPrevious) {
         await webUi('/QQLogin/RefreshQRcode').catch(() => {});
         await sleep(300);
     }
@@ -306,23 +325,26 @@ async function tryQuickLogin(requestedUin, maxWaitAttempts = 75, pollIntervalMs 
         await webUi('/QQLogin/SetQuickLoginQQ', { uin: targetUin });
         // Restart NapCat so it reads autoLoginAccount and initiates quick-login
         await webUi('/QQLogin/RestartNapCat').catch(() => {});
+
+        for (let i = 0; i < maxWaitAttempts; i += 1) {
+            await sleep(pollIntervalMs);
+            try {
+                const state = await webUi('/QQLogin/CheckLoginStatus');
+                if (state?.isLogin === true) {
+                    lastLoggedInUin = targetUin;
+                    return { ok: true, uin: targetUin };
+                }
+            }
+            catch {}
+        }
+        return { ok: false, reason: '等待手机 QQ 确认快速登录超时，请重试或重新扫码' };
     }
     catch (error) {
         return { ok: false, reason: `发起快速登录失败: ${String(error?.message || error || 'unknown')}` };
     }
-
-    for (let i = 0; i < maxWaitAttempts; i += 1) {
-        await sleep(pollIntervalMs);
-        try {
-            const state = await webUi('/QQLogin/CheckLoginStatus');
-            if (state?.isLogin === true) {
-                lastLoggedInUin = targetUin;
-                return { ok: true, uin: targetUin };
-            }
-        }
-        catch {}
+    finally {
+        await webUi('/QQLogin/SetQuickLoginQQ', { uin: '' }).catch(() => {});
     }
-    return { ok: false, reason: '等待手机 QQ 确认快速登录超时，请重试或重新扫码' };
 }
 
 async function handleMiniappCode({ taskId, uin, appId, quickLoginPollMs } = {}) {
@@ -488,6 +510,7 @@ export async function handleGatewayRequest(req, res) {
         return sendJson(res, 404, { ok: false, error: 'Not Found' });
     }
     catch (error) {
+        console.error(`[napcat-gateway] ${urlPath} failed:`, error?.message || error);
         return sendJson(res, 200, { ok: false, code: 'GATEWAY_ERROR', error: String(error?.message || error || 'Gateway Error') });
     }
 }
