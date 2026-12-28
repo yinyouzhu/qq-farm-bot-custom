@@ -56,8 +56,9 @@ const cuisineList = [1, 2, 3, 4, 5, 6, 7, 8]
 const selectedCuisine = ref<number>(1)
 const filterCuisine = ref<'current' | 'all' | number>('current')
 const filterType = ref<'all' | '主餐' | '配餐'>('all')
-const filterState = ref<'all' | 2 | 1 | 4 | 3>('all')
+const filterState = ref<'all' | 'equipped' | 2 | 1 | 4 | 3>('all')
 const keyword = ref('')
+const displayLimit = ref(60)
 const slotPickByDish = ref<Record<number, number>>({})
 
 // 试菜选料弹窗状态
@@ -96,6 +97,18 @@ const stateCounts = computed(() => {
   return counts
 })
 
+watch([filterCuisine, filterType, filterState, keyword], () => {
+  displayLimit.value = 60
+})
+
+function recipeSortRank(r: RecipeEntry): number {
+  if (slotByDishId.value.has(r.dishId)) return 0
+  if (r.recipeState === 4) return 1
+  if (r.recipeState === 1) return 2
+  if (r.recipeState === 2) return 3
+  return 4
+}
+
 const visibleRecipes = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
   const cid = currentCuisineId.value
@@ -110,11 +123,20 @@ const visibleRecipes = computed(() => {
     }
     if (filterType.value !== 'all' && r.dishType !== filterType.value)
       return false
-    if (filterState.value !== 'all' && r.recipeState !== filterState.value)
+    if (filterState.value === 'equipped') {
+      if (!slotByDishId.value.has(r.dishId))
+        return false
+    }
+    else if (filterState.value !== 'all' && r.recipeState !== filterState.value) {
       return false
+    }
     if (kw && !r.name.toLowerCase().includes(kw) && !String(r.dishId).includes(kw))
       return false
     return true
+  }).sort((a, b) => {
+    const rankDiff = recipeSortRank(a) - recipeSortRank(b)
+    if (rankDiff !== 0) return rankDiff
+    return a.dishId - b.dishId
   })
 })
 
@@ -276,6 +298,7 @@ async function submitTrial() {
           class="rounded-md border border-gray-300 bg-white px-2 py-1 text-xs dark:border-gray-700 dark:bg-gray-900"
         >
           <option value="all">全部状态</option>
+          <option value="equipped">已上架</option>
           <option :value="2">已掌握</option>
           <option :value="1">可研发</option>
           <option :value="4">研发中</option>
@@ -296,7 +319,7 @@ async function submitTrial() {
 
     <div v-else class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
       <div
-        v-for="r in visibleRecipes.slice(0, 60)"
+        v-for="r in visibleRecipes.slice(0, displayLimit)"
         :key="r.dishId"
         class="flex flex-col justify-between rounded-xl border p-3.5 text-xs transition"
         :class="r.recipeState === 2
@@ -312,6 +335,12 @@ async function submitTrial() {
                 <span class="truncate text-sm font-bold text-gray-900 dark:text-gray-100">{{ r.name }}</span>
                 <span class="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] text-gray-500 dark:bg-gray-800 dark:text-gray-400">
                   {{ CUISINE_NAMES[r.cuisineId] || '通用' }} · {{ r.dishType || '菜品' }}
+                </span>
+                <span
+                  v-if="r.learnSource === 2"
+                  class="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300"
+                >
+                  偷学
                 </span>
               </div>
               <div class="mt-0.5 text-[11px] text-gray-400">
@@ -416,8 +445,14 @@ async function submitTrial() {
       </div>
     </div>
 
-    <div v-if="visibleRecipes.length > 60" class="text-center text-xs text-gray-400">
-      当前匹配 {{ visibleRecipes.length }} 道菜谱，仅展示前 60 道，可使用搜索框精确查找。
+    <div v-if="visibleRecipes.length > displayLimit" class="flex flex-wrap items-center justify-center gap-2 pt-1 text-xs text-gray-400">
+      <span>当前展示 {{ Math.min(displayLimit, visibleRecipes.length) }} / {{ visibleRecipes.length }} 道菜谱</span>
+      <BaseButton size="sm" variant="secondary" @click="displayLimit += 60">
+        加载更多
+      </BaseButton>
+      <BaseButton size="sm" variant="ghost" @click="displayLimit = visibleRecipes.length">
+        显示全部
+      </BaseButton>
     </div>
 
     <!-- 试菜选料弹窗 -->
