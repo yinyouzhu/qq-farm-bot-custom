@@ -118,6 +118,8 @@ const events = [
   { label: '分享奖励', value: 'daily_share' },
   { label: '会员礼包', value: 'vip_daily_gift' },
   { label: '月卡礼包', value: 'month_card_gift' },
+  { label: '每日红包', value: 'red_packet_gift' },
+  { label: 'QQ群福利', value: 'qq_group_gift' },
   { label: '图鉴奖励', value: '图鉴奖励' },
   { label: '邮箱领取', value: 'email_rewards' },
   { label: '出售成功', value: 'sell_success' },

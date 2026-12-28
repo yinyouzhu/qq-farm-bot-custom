@@ -66,12 +66,36 @@ test('restaurantpb proto types load and round-trip scene ext data', async () => 
     const decodedDecor = types.RestaurantGetDecorLevelRewardsReply.decode(decorBytes);
     assert.equal(decodedDecor.levels.length, 1);
     assert.equal(Number(decodedDecor.levels[0].required_score), 1200);
+
+    assert.ok(types.RestaurantCreateRestaurantRequest);
+    assert.ok(types.RestaurantHireStaffRequest);
+    assert.ok(types.RestaurantBuyLayoutRequest);
+    assert.ok(types.RestaurantExposeLearnerRequest);
+    const socialExt = types.RestaurantRestaurantSceneExtData.decode(types.RestaurantRestaurantSceneExtData.encode(
+        types.RestaurantRestaurantSceneExtData.create({
+            restaurant: {
+                social: {
+                    trashes: [{ trash_id: 9001, placer_gid: 10002 }],
+                    social_items: [{ instance_id: 3001, item_id: 4001, placer_gid: 10003 }],
+                    can_clean_trash: true,
+                },
+            },
+        }),
+    ).finish());
+    assert.equal(socialExt.restaurant.social.social_items.length, 1);
+    assert.equal(Number(socialExt.restaurant.social.social_items[0].instance_id), 3001);
+    assert.equal(socialExt.restaurant.social.can_clean_trash, true);
 });
 
 test('restaurant automation defaults and setting normalization', () => {
     assert.equal(RESTAURANT_AUTOMATION_DEFAULTS.restaurant_enabled, false);
     assert.equal(isRestaurantActionActive(RESTAURANT_AUTOMATION_DEFAULTS, 'restaurant_restock'), false);
     assert.equal(isRestaurantActionActive({ ...RESTAURANT_AUTOMATION_DEFAULTS, restaurant_enabled: true }, 'restaurant_restock'), true);
+    assert.equal(isRestaurantActionActive({ ...RESTAURANT_AUTOMATION_DEFAULTS, restaurant_enabled: true }, 'restaurant_clean_social_items'), true);
+    assert.equal(isRestaurantActionActive({ ...RESTAURANT_AUTOMATION_DEFAULTS, restaurant_enabled: true }, 'restaurant_claim_employment_reward'), true);
+    assert.equal(isRestaurantActionActive({ ...RESTAURANT_AUTOMATION_DEFAULTS, restaurant_enabled: true }, 'restaurant_pay_tuition'), true);
+    assert.equal(normalizeRestaurantSetting('restaurant_auto_hire', true), true);
+    assert.equal(normalizeRestaurantSetting('restaurant_trust_check', true), true);
     assert.equal(normalizeRestaurantSetting('restaurant_check_minutes', 0), 1);
     assert.equal(normalizeRestaurantSetting('restaurant_check_minutes', 999), 120);
     assert.equal(normalizeRestaurantSetting('restaurant_restock', 'yes'), false);

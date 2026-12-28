@@ -232,6 +232,10 @@ function normalizeRestaurantSnapshot(
     hostLearnersReply: any = null,
     growthFundEntry: any = null,
     decorRewardsReply: any = null,
+    recipeOverviewReply: any = null,
+    staffCandidatesReply: any = null,
+    employmentRecordsReply: any = null,
+    layoutSetReply: any = null,
 ) {
     const nowMs = Date.now();
     const profile = restaurant?.profile || {};
@@ -253,13 +257,35 @@ function normalizeRestaurantSnapshot(
         trashId: toNum(t?.trash_id),
         placerGid: toNum(t?.placer_gid),
     }));
+    const socialItems = (Array.isArray(restaurant?.social?.social_items) ? restaurant.social.social_items : []).map((item: any) => ({
+        instanceId: toNum(item?.instance_id),
+        itemId: toNum(item?.item_id),
+        placerGid: toNum(item?.placer_gid),
+        expiresAt: toNum(item?.expires_at),
+        x: toNum(item?.x),
+        y: toNum(item?.y),
+    }));
     const staffs = (Array.isArray(restaurant?.staffs) ? restaurant.staffs : []).map((s: any) => ({
         staffId: toNum(s?.staff_id),
         job: toNum(s?.job),
         endAt: toNum(s?.end_at),
+        canChangeJob: s?.can_change_job === true,
         cfgId: toNum(s?.cfg_id),
         employmentId: toNum(s?.employment_id),
     }));
+    const trustChecks: any[] = [];
+    for (const s of (Array.isArray(restaurant?.staffs) ? restaurant.staffs : [])) {
+        const empId = toNum(s?.employment_id);
+        for (const tc of (Array.isArray(s?.trust_checks) ? s.trust_checks : [])) {
+            trustChecks.push({
+                employmentId: empId,
+                checkId: toNum(tc?.check_id),
+                nextAction: toNum(tc?.next_action),
+                deadlineAt: toNum(tc?.deadline_at),
+                hasUnreadResult: tc?.has_unread_result === true,
+            });
+        }
+    }
     const history = (Array.isArray(employ?.employee_state?.history) ? employ.employee_state.history : []).map((e: any) => ({
         employmentId: toNum(e?.employment_id),
         actualWage: toNum(e?.actual_wage),
@@ -267,12 +293,25 @@ function normalizeRestaurantSnapshot(
         endAt: toNum(e?.end_at),
         status: toNum(e?.status),
     }));
-    const activeEmploy = (Array.isArray(employ?.employee_state?.active) ? employ.employee_state.active : []).map((e: any) => ({
-        employmentId: toNum(e?.employment_id),
-        expectWage: toNum(e?.expect_wage),
-        endAt: toNum(e?.end_at),
-        status: toNum(e?.status),
-    }));
+    const activeEmploy = (Array.isArray(employ?.employee_state?.active) ? employ.employee_state.active : []).map((e: any) => {
+        const empId = toNum(e?.employment_id);
+        for (const tc of (Array.isArray(e?.trust_checks) ? e.trust_checks : [])) {
+            trustChecks.push({
+                employmentId: empId,
+                checkId: toNum(tc?.check_id),
+                nextAction: toNum(tc?.next_action),
+                deadlineAt: toNum(tc?.deadline_at),
+                hasUnreadResult: tc?.has_unread_result === true,
+            });
+        }
+        return {
+            employmentId: empId,
+            expectWage: toNum(e?.expect_wage),
+            endAt: toNum(e?.end_at),
+            status: toNum(e?.status),
+            job: toNum(e?.job),
+        };
+    });
     const shareInfo = network.getDailyShareInfo(RESTAURANT_DAY_SHARE_ID);
     const offline = restaurant?.offline_settlement || null;
     const nowSec = Math.floor(nowMs / 1000);
@@ -296,6 +335,7 @@ function normalizeRestaurantSnapshot(
             gainedProficiency: toNum(r?.gained_proficiency),
             recallReadyAt,
             endReason,
+            tuitionCount: toNum(r?.tuition?.count),
             completed,
             canRecall,
         };
@@ -311,6 +351,21 @@ function normalizeRestaurantSnapshot(
         level: toNum(d?.level),
         requiredScore: toNum(d?.required_score),
     }));
+    const staffCandidates = (Array.isArray(staffCandidatesReply?.candidates) ? staffCandidatesReply.candidates : []).map((c: any) => ({
+        cfgId: toNum(c?.cfg_id),
+        state: toNum(c?.state),
+        workingJob: toNum(c?.working_job),
+        endAt: toNum(c?.end_at),
+        hireCosts: (Array.isArray(c?.hire_costs) ? c.hire_costs : []).map((h: any) => ({
+            tierId: toNum(h?.tier_id),
+            wage: toNum(h?.wage),
+            hireSec: toNum(h?.hire_sec),
+        })),
+    }));
+    const pendingRewards = (Array.isArray(employmentRecordsReply?.pending_rewards) ? employmentRecordsReply.pending_rewards : []).map((r: any) => ({
+        id: toNum(r?.id),
+        count: toNum(r?.count),
+    }));
 
     return {
         unlocked: true,
@@ -324,12 +379,40 @@ function normalizeRestaurantSnapshot(
         slots: [...mainSlots, ...sideSlots],
         openOrders,
         trashes,
+        socialItems,
+        canCleanTrash: restaurant?.social?.can_clean_trash === true,
         staffs,
+        employerState: employ?.employer_state ? {
+            maxStaffs: toNum(employ.employer_state.max_staffs),
+            staffCount: (Array.isArray(employ.employer_state.staffs) ? employ.employer_state.staffs : []).length,
+        } : null,
+        staffCandidates,
+        trustChecks,
+        pendingRewards,
         employeeState: {
             hireState: toNum(employ?.employee_state?.hire_state),
             active: activeEmploy,
             claimableWageIds: history.filter((e: any) => e.employmentId > 0 && e.actualWage > 0 && e.settledWage <= 0).map((e: any) => e.employmentId),
         },
+        layout: restaurant?.layout ? {
+            layoutId: toNum(restaurant.layout.layout_id),
+            name: String(restaurant.layout.name || ''),
+            active: restaurant.layout.active === true,
+            hasSavedLayout: restaurant.layout.has_saved_layout === true,
+            version: toNum(restaurant.layout.version),
+        } : null,
+        expansion: restaurant?.expansion ? {
+            x: toNum(restaurant.expansion.x),
+            y: toNum(restaurant.expansion.y),
+            count: toNum(restaurant.expansion.count),
+        } : null,
+        layoutSet: layoutSetReply ? {
+            activeLayoutId: toNum(layoutSetReply?.layout_set?.active_layout_id),
+        } : null,
+        recipeOverview: recipeOverviewReply ? {
+            restockThresholdPermyriad: toNum(recipeOverviewReply?.restock_threshold_permyriad),
+            lowStockThresholdPermyriad: toNum(recipeOverviewReply?.low_stock_threshold_permyriad),
+        } : null,
         offlineSettlement: offline ? {
             offlineSeconds: toNum(offline.offline_seconds),
             mainSoldCount: toNum(offline.main_sold_count),
@@ -392,7 +475,54 @@ async function fetchRestaurantContext(initialRestaurant: any = null, includeExte
             {},
         ).catch(() => null)
         : null;
-    return { restaurant, employ, studyDispatches, hostLearners, growthFundEntry, decorRewards };
+    const recipeOverview = includeExtended
+        ? await rpc(
+            'gamepb.restaurantpb.RestaurantRecipeService',
+            'GetAllRecipeProgress',
+            'RestaurantGetAllRecipeProgressRequest',
+            'RestaurantRecipeProgressOverview',
+            {},
+        ).catch(() => null)
+        : null;
+    const staffCandidates = includeExtended
+        ? await rpc(
+            'gamepb.restaurantpb.RestaurantStaffService',
+            'GetStaffCandidates',
+            'RestaurantGetStaffCandidatesRequest',
+            'RestaurantGetStaffCandidatesResponse',
+            { ark_sharer_gid: toLong(0), ark_token: '' },
+        ).catch(() => null)
+        : null;
+    const employmentRecords = includeExtended
+        ? await rpc(
+            'gamepb.restaurantpb.RestaurantStaffService',
+            'GetEmploymentRecords',
+            'RestaurantGetEmploymentRecordsRequest',
+            'RestaurantGetEmploymentRecordsResponse',
+            {},
+        ).catch(() => null)
+        : null;
+    const layoutSet = includeExtended
+        ? await rpc(
+            'gamepb.restaurantpb.RestaurantBuildService',
+            'GetLayoutSet',
+            'RestaurantGetLayoutSetRequest',
+            'RestaurantGetLayoutSetReply',
+            {},
+        ).catch(() => null)
+        : null;
+    return {
+        restaurant,
+        employ,
+        studyDispatches,
+        hostLearners,
+        growthFundEntry,
+        decorRewards,
+        recipeOverview,
+        staffCandidates,
+        employmentRecords,
+        layoutSet,
+    };
 }
 
 async function getSnapshot(): Promise<any> {
@@ -407,7 +537,18 @@ async function getSnapshot(): Promise<any> {
         if (!ctx.restaurant) {
             return { unlocked: true, empty: true, reason: '暂未获取到餐厅数据，请确认已在游戏内创建餐厅' };
         }
-        return normalizeRestaurantSnapshot(ctx.restaurant, ctx.employ, ctx.studyDispatches, ctx.hostLearners, ctx.growthFundEntry, ctx.decorRewards);
+        return normalizeRestaurantSnapshot(
+            ctx.restaurant,
+            ctx.employ,
+            ctx.studyDispatches,
+            ctx.hostLearners,
+            ctx.growthFundEntry,
+            ctx.decorRewards,
+            ctx.recipeOverview,
+            ctx.staffCandidates,
+            ctx.employmentRecords,
+            ctx.layoutSet,
+        );
     });
 }
 
@@ -592,6 +733,136 @@ async function executeEvictLearners(hostLearnersReply: any): Promise<number> {
     return evicted;
 }
 
+async function executeCleanSocialItems(restaurant: any): Promise<number> {
+    const items = Array.isArray(restaurant?.social?.social_items) ? restaurant.social.social_items : [];
+    const instanceIds = items.map((item: any) => toNum(item?.instance_id)).filter((id: number) => id > 0);
+    if (instanceIds.length === 0) return 0;
+    await rpc(
+        'gamepb.restaurantpb.RestaurantSocialService',
+        'CleanSocialItems',
+        'RestaurantCleanSocialItemsRequest',
+        'RestaurantCleanSocialItemsReply',
+        { instance_ids: instanceIds.map(toLong) },
+    );
+    return instanceIds.length;
+}
+
+async function executeClaimEmploymentReward(employ: any): Promise<number> {
+    const history = Array.isArray(employ?.employee_state?.history) ? employ.employee_state.history : [];
+    const active = Array.isArray(employ?.employee_state?.active) ? employ.employee_state.active : [];
+    const ids = [...history, ...active]
+        .map((item: any) => toNum(item?.employment_id))
+        .filter((id: number) => id > 0);
+    if (ids.length === 0) return 0;
+    const reply = await rpc(
+        'gamepb.restaurantpb.RestaurantStaffService',
+        'ClaimEmploymentReward',
+        'RestaurantClaimEmploymentRewardRequest',
+        'RestaurantClaimEmploymentRewardResponse',
+        { employment_ids: [...new Set(ids)].map(toLong) },
+    );
+    return Array.isArray(reply?.rewards) ? reply.rewards.length : 0;
+}
+
+async function executePayPendingTuitions(studyDispatches: any): Promise<number> {
+    const records = Array.isArray(studyDispatches?.records) ? studyDispatches.records : [];
+    let paid = 0;
+    for (const r of records) {
+        const dispatchId = toNum(r?.dispatch_id);
+        const tuitionCount = toNum(r?.tuition?.count);
+        if (dispatchId <= 0 || tuitionCount <= 0) continue;
+        try {
+            await rpc(
+                'gamepb.restaurantpb.RestaurantStudyService',
+                'PayStudyTuition',
+                'RestaurantPayStudyTuitionRequest',
+                'RestaurantPayStudyTuitionReply',
+                { dispatch_id: toLong(dispatchId) },
+            );
+            paid += 1;
+        } catch {
+            // Ignore unpayable or already paid tuition errors.
+        }
+    }
+    return paid;
+}
+
+async function executeAutoTrustChecks(restaurant: any, employ: any): Promise<number> {
+    const checks: Array<{ employmentId: number; checkId: number }> = [];
+    for (const s of (Array.isArray(restaurant?.staffs) ? restaurant.staffs : [])) {
+        const empId = toNum(s?.employment_id);
+        for (const tc of (Array.isArray(s?.trust_checks) ? s.trust_checks : [])) {
+            const checkId = toNum(tc?.check_id);
+            const nextAction = toNum(tc?.next_action);
+            if (empId > 0 && checkId > 0 && nextAction > 0) {
+                checks.push({ employmentId: empId, checkId });
+            }
+        }
+    }
+    for (const e of (Array.isArray(employ?.employee_state?.active) ? employ.employee_state.active : [])) {
+        const empId = toNum(e?.employment_id);
+        for (const tc of (Array.isArray(e?.trust_checks) ? e.trust_checks : [])) {
+            const checkId = toNum(tc?.check_id);
+            const nextAction = toNum(tc?.next_action);
+            if (empId > 0 && checkId > 0 && nextAction > 0) {
+                checks.push({ employmentId: empId, checkId });
+            }
+        }
+    }
+    let handled = 0;
+    for (const item of checks) {
+        try {
+            await rpc(
+                'gamepb.restaurantpb.RestaurantSocialService',
+                'TrustCheckDecide',
+                'RestaurantTrustCheckDecideRequest',
+                'RestaurantTrustCheckDecideReply',
+                { employment_id: toLong(item.employmentId), check_id: toLong(item.checkId), option: 1 },
+            );
+            handled += 1;
+        } catch {
+            // Ignore trust check state errors.
+        }
+    }
+    return handled;
+}
+
+async function executeAutoHireStaff(employ: any): Promise<number> {
+    const maxStaffs = toNum(employ?.employer_state?.max_staffs);
+    const currentStaffs = Array.isArray(employ?.employer_state?.staffs) ? employ.employer_state.staffs.length : 0;
+    if (maxStaffs <= 0 || currentStaffs >= maxStaffs) return 0;
+    const candidatesReply = await rpc(
+        'gamepb.restaurantpb.RestaurantStaffService',
+        'GetStaffCandidates',
+        'RestaurantGetStaffCandidatesRequest',
+        'RestaurantGetStaffCandidatesResponse',
+        { ark_sharer_gid: toLong(0), ark_token: '' },
+    ).catch(() => null);
+    const candidates = Array.isArray(candidatesReply?.candidates) ? candidatesReply.candidates : [];
+    const available = candidates.filter((c: any) => toNum(c?.cfg_id) > 0 && (toNum(c?.state) === 0 || toNum(c?.state) === 1));
+    if (available.length === 0) return 0;
+    const slotsLeft = maxStaffs - currentStaffs;
+    const targets = available.slice(0, slotsLeft).map((c: any) => {
+        const tierId = toNum(c?.hire_costs?.[0]?.tier_id) || 1;
+        return {
+            source: 1,
+            target_id: toLong(0),
+            tier_id: toLong(tierId),
+            job: 1,
+            ark_token: '',
+            cfg_id: toLong(toNum(c.cfg_id)),
+        };
+    });
+    const reply = await rpc(
+        'gamepb.restaurantpb.RestaurantStaffService',
+        'HireStaff',
+        'RestaurantHireStaffRequest',
+        'RestaurantHireStaffResponse',
+        { targets },
+    );
+    return (Array.isArray(reply?.results) ? reply.results : []).filter((r: any) => toNum(r?.code) === 0).length;
+}
+
 async function operate(action: string, input: any = {}): Promise<any> {
     if (!isUnlocked()) {
         throw new Error('餐厅尚未解锁，请先在游戏中开启餐厅');
@@ -770,6 +1041,293 @@ async function operate(action: string, input: any = {}): Promise<any> {
                 }
                 return { ok: true, message: '暂无可偷师的好友菜品' };
             }
+            case 'placeOrders': {
+                const placeIds = Array.isArray(input?.placeIds) ? input.placeIds.map(toNum).filter((id: number) => id > 0) : [];
+                if (placeIds.length === 0) throw new Error('请提供座位 placeIds');
+                const nowMs = Date.now();
+                const orders = placeIds.map((id: number, idx: number) => ({
+                    place_id: toLong(id),
+                    client_order_id: toLong(nowMs + idx),
+                }));
+                const reply = await rpc(
+                    'gamepb.restaurantpb.RestaurantOrderService',
+                    'ProcessOrders',
+                    'RestaurantProcessOrdersRequest',
+                    'RestaurantProcessOrdersReply',
+                    { orders, checkout_order_ids: [], timestamp: toLong(nowMs) },
+                );
+                const count = Array.isArray(reply?.accepted_orders) ? reply.accepted_orders.length : orders.length;
+                log('餐厅', `接待客人下单 ${count} 桌`, { module: 'restaurant', event: 'restaurant_place_orders', result: 'ok', count });
+                return { ok: true, count, reply, message: `已接待 ${count} 桌客人` };
+            }
+            case 'restockSlot': {
+                const slotId = toNum(input?.slotId);
+                const dishId = toNum(input?.dishId);
+                const count = Math.max(1, toNum(input?.count) || 1);
+                if (slotId <= 0) throw new Error('缺少有效的菜槽 slotId');
+                const reply = await rpc(
+                    'gamepb.restaurantpb.RestaurantRecipeService',
+                    'RestockDish',
+                    'RestaurantRestockDishRequest',
+                    'RestaurantRestockDishReply',
+                    { slot: { slot_id: toLong(slotId), dish_id: toLong(dishId), count: toLong(count) } },
+                );
+                log('餐厅', `补充菜槽 #${slotId} 菜品 #${dishId} x${count}`, { module: 'restaurant', event: 'restaurant_restock_slot', result: 'ok', slotId, dishId, count });
+                return { ok: true, reply, message: `菜槽 #${slotId} 补菜完成` };
+            }
+            case 'selectCuisine': {
+                const cuisineId = toNum(input?.cuisineId);
+                if (cuisineId <= 0) throw new Error('缺少有效的菜系 cuisineId');
+                await rpc(
+                    'gamepb.restaurantpb.RestaurantRecipeService',
+                    'SelectCuisine',
+                    'RestaurantSelectCuisineRequest',
+                    'RestaurantSelectCuisineReply',
+                    { cuisine_id: toLong(cuisineId) },
+                );
+                log('餐厅', `已切换餐厅菜系 #${cuisineId}`, { module: 'restaurant', event: 'restaurant_select_cuisine', result: 'ok', cuisineId });
+                return { ok: true, message: `已选择菜系 #${cuisineId}` };
+            }
+            case 'trialRecipe': {
+                const dishId = toNum(input?.dishId);
+                const ingredientIds = Array.isArray(input?.ingredientIds) ? input.ingredientIds.map(toNum).filter((id: number) => id > 0) : [];
+                if (dishId <= 0) throw new Error('缺少有效的菜品 dishId');
+                const reply = await rpc(
+                    'gamepb.restaurantpb.RestaurantRecipeService',
+                    'TrialRecipe',
+                    'RestaurantTrialRecipeRequest',
+                    'RestaurantTrialRecipeReply',
+                    { dish_id: toLong(dishId), ingredient_ids: ingredientIds.map(toLong) },
+                );
+                log('餐厅', `试做菜谱 #${dishId}`, { module: 'restaurant', event: 'restaurant_trial_recipe', result: 'ok', dishId });
+                return { ok: true, reply, message: `已试做菜谱 #${dishId}` };
+            }
+            case 'replaceDish': {
+                const slotId = toNum(input?.slotId);
+                const dishId = toNum(input?.dishId);
+                if (slotId <= 0 || dishId <= 0) throw new Error('缺少有效的 slotId 或 dishId');
+                await rpc(
+                    'gamepb.restaurantpb.RestaurantRecipeService',
+                    'ReplaceDish',
+                    'RestaurantReplaceDishRequest',
+                    'RestaurantReplaceDishReply',
+                    { slot_id: toLong(slotId), dish_id: toLong(dishId) },
+                );
+                log('餐厅', `菜槽 #${slotId} 更换菜品为 #${dishId}`, { module: 'restaurant', event: 'restaurant_replace_dish', result: 'ok', slotId, dishId });
+                return { ok: true, message: `菜槽 #${slotId} 已更换为菜品 #${dishId}` };
+            }
+            case 'recycleDish': {
+                const slotId = toNum(input?.slotId);
+                const dishId = toNum(input?.dishId);
+                const count = Math.max(1, toNum(input?.count) || 1);
+                if (slotId <= 0 || dishId <= 0) throw new Error('缺少有效的 slotId 或 dishId');
+                await rpc(
+                    'gamepb.restaurantpb.RestaurantRecipeService',
+                    'RecycleDish',
+                    'RestaurantRecycleDishRequest',
+                    'RestaurantRecycleDishReply',
+                    { slot_id: toLong(slotId), dish_id: toLong(dishId), count: toLong(count) },
+                );
+                log('餐厅', `回收菜槽 #${slotId} 菜品 #${dishId} x${count}`, { module: 'restaurant', event: 'restaurant_recycle_dish', result: 'ok', slotId, dishId, count });
+                return { ok: true, message: `已回收菜品 #${dishId} x${count}` };
+            }
+            case 'createRestaurant': {
+                const name = String(input?.name || '').trim();
+                if (!name) throw new Error('请输入餐厅名称');
+                const cuisineId = toNum(input?.cuisineId) || 1;
+                const characterId = toNum(input?.characterId) || 1;
+                const reply = await rpc(
+                    'gamepb.restaurantpb.RestaurantService',
+                    'CreateRestaurant',
+                    'RestaurantCreateRestaurantRequest',
+                    'RestaurantCreateRestaurantReply',
+                    { name, cuisine_id: toLong(cuisineId), character_id: toLong(characterId) },
+                );
+                log('餐厅', `创建餐厅「${name}」`, { module: 'restaurant', event: 'restaurant_create', result: 'ok', name });
+                return { ok: true, reply, message: `餐厅「${name}」创建成功` };
+            }
+            case 'renameRestaurant': {
+                const name = String(input?.name || '').trim();
+                if (!name) throw new Error('请输入新的餐厅名称');
+                await rpc(
+                    'gamepb.restaurantpb.RestaurantService',
+                    'RenameRestaurant',
+                    'RestaurantRenameRestaurantRequest',
+                    'RestaurantRenameRestaurantReply',
+                    { name },
+                );
+                log('餐厅', `餐厅已改名为「${name}」`, { module: 'restaurant', event: 'restaurant_rename', result: 'ok', name });
+                return { ok: true, message: `餐厅已改名为「${name}」` };
+            }
+            case 'setCharacter': {
+                const characterId = toNum(input?.characterId);
+                if (characterId <= 0) throw new Error('缺少有效的角色 characterId');
+                await rpc(
+                    'gamepb.restaurantpb.RestaurantService',
+                    'SetRestaurantCharacter',
+                    'RestaurantSetRestaurantCharacterRequest',
+                    'RestaurantSetRestaurantCharacterReply',
+                    { character_id: toLong(characterId) },
+                );
+                log('餐厅', `设置餐厅形象角色 #${characterId}`, { module: 'restaurant', event: 'restaurant_set_character', result: 'ok', characterId });
+                return { ok: true, message: `已切换餐厅形象 #${characterId}` };
+            }
+            case 'buyLayout': {
+                const layoutId = toNum(input?.layoutId);
+                if (layoutId <= 0) throw new Error('缺少有效的布局 layoutId');
+                await rpc(
+                    'gamepb.restaurantpb.RestaurantBuildService',
+                    'BuyLayout',
+                    'RestaurantBuyLayoutRequest',
+                    'RestaurantBuyLayoutReply',
+                    { layout_id: toLong(layoutId), expected_costs: [] },
+                );
+                log('餐厅', `购买餐厅布局 #${layoutId}`, { module: 'restaurant', event: 'restaurant_buy_layout', result: 'ok', layoutId });
+                return { ok: true, message: `已购买布局 #${layoutId}` };
+            }
+            case 'switchLayout': {
+                const layoutId = toNum(input?.layoutId);
+                if (layoutId <= 0) throw new Error('缺少有效的布局 layoutId');
+                await rpc(
+                    'gamepb.restaurantpb.RestaurantBuildService',
+                    'SwitchLayout',
+                    'RestaurantSwitchLayoutRequest',
+                    'RestaurantSwitchLayoutReply',
+                    { layout_id: toLong(layoutId) },
+                );
+                log('餐厅', `切换餐厅布局为 #${layoutId}`, { module: 'restaurant', event: 'restaurant_switch_layout', result: 'ok', layoutId });
+                return { ok: true, message: `已切换布局 #${layoutId}` };
+            }
+            case 'expandLayout': {
+                const xCells = toNum(input?.xCells);
+                const yCells = toNum(input?.yCells);
+                if (xCells <= 0 && yCells <= 0) throw new Error('请指定扩建格数 xCells 或 yCells');
+                await rpc(
+                    'gamepb.restaurantpb.RestaurantBuildService',
+                    'ExpandLayout',
+                    'RestaurantExpandLayoutRequest',
+                    'RestaurantExpandLayoutReply',
+                    { x_cells: toLong(xCells), y_cells: toLong(yCells) },
+                );
+                log('餐厅', `扩建餐厅场地 (${xCells}x${yCells})`, { module: 'restaurant', event: 'restaurant_expand_layout', result: 'ok', xCells, yCells });
+                return { ok: true, message: '餐厅扩建完成' };
+            }
+            case 'hireStaff': {
+                const rawTargets = Array.isArray(input?.targets)
+                    ? input.targets
+                    : [{
+                        source: toNum(input?.source) || 1,
+                        target_id: toLong(toNum(input?.targetId)),
+                        tier_id: toLong(toNum(input?.tierId) || 1),
+                        job: toNum(input?.job) || 1,
+                        ark_token: String(input?.arkToken || ''),
+                        cfg_id: toLong(toNum(input?.cfgId)),
+                    }];
+                const reply = await rpc(
+                    'gamepb.restaurantpb.RestaurantStaffService',
+                    'HireStaff',
+                    'RestaurantHireStaffRequest',
+                    'RestaurantHireStaffResponse',
+                    { targets: rawTargets },
+                );
+                const count = (Array.isArray(reply?.results) ? reply.results : []).filter((r: any) => toNum(r?.code) === 0).length;
+                log('餐厅', `雇佣员工完成（成功 ${count} 位）`, { module: 'restaurant', event: 'restaurant_hire_staff', result: 'ok', count });
+                return { ok: true, count, reply, message: count > 0 ? `成功雇佣 ${count} 位员工` : '未能雇佣员工' };
+            }
+            case 'changeStaffJob': {
+                const employmentId = toNum(input?.employmentId);
+                const job = toNum(input?.job);
+                if (employmentId <= 0 || job <= 0) throw new Error('缺少有效的 employmentId 或 job');
+                await rpc(
+                    'gamepb.restaurantpb.RestaurantStaffService',
+                    'ChangeStaffJob',
+                    'RestaurantChangeStaffJobRequest',
+                    'RestaurantChangeStaffJobReply',
+                    { employment_id: toLong(employmentId), job },
+                );
+                log('餐厅', `调整员工 #${employmentId} 岗位为 ${job}`, { module: 'restaurant', event: 'restaurant_change_staff_job', result: 'ok', employmentId, job });
+                return { ok: true, message: `已调整员工 #${employmentId} 岗位` };
+            }
+            case 'dismissStaff': {
+                const employmentId = toNum(input?.employmentId);
+                if (employmentId <= 0) throw new Error('缺少有效的 employmentId');
+                await rpc(
+                    'gamepb.restaurantpb.RestaurantStaffService',
+                    'DismissStaff',
+                    'RestaurantDismissStaffRequest',
+                    'RestaurantDismissStaffReply',
+                    { employment_id: toLong(employmentId) },
+                );
+                log('餐厅', `解雇员工 #${employmentId}`, { module: 'restaurant', event: 'restaurant_dismiss_staff', result: 'ok', employmentId });
+                return { ok: true, message: `已解雇员工 #${employmentId}` };
+            }
+            case 'claimEmploymentReward': {
+                const count = employ ? await executeClaimEmploymentReward(employ) : 0;
+                if (count > 0) log('餐厅', `领取雇佣奖励（${count} 项）`, { module: 'restaurant', event: 'restaurant_claim_employment_reward', result: 'ok', count });
+                return { ok: true, count, message: count > 0 ? `已领取雇佣奖励 ${count} 项` : '暂无可领取的雇佣奖励' };
+            }
+            case 'trustCheckStart': {
+                const employmentId = toNum(input?.employmentId);
+                const option = toNum(input?.option) || 1;
+                if (employmentId <= 0) throw new Error('缺少有效的 employmentId');
+                await rpc(
+                    'gamepb.restaurantpb.RestaurantSocialService',
+                    'TrustCheckStart',
+                    'RestaurantTrustCheckStartRequest',
+                    'RestaurantTrustCheckStartReply',
+                    { employment_id: toLong(employmentId), option },
+                );
+                log('餐厅', `发起员工 #${employmentId} 信任检查`, { module: 'restaurant', event: 'restaurant_trust_check_start', result: 'ok', employmentId });
+                return { ok: true, message: `已发起信任检查 #${employmentId}` };
+            }
+            case 'trustCheckDecide': {
+                const employmentId = toNum(input?.employmentId);
+                const checkId = toNum(input?.checkId);
+                const option = toNum(input?.option) || 1;
+                if (employmentId <= 0 || checkId <= 0) throw new Error('缺少有效的 employmentId 或 checkId');
+                await rpc(
+                    'gamepb.restaurantpb.RestaurantSocialService',
+                    'TrustCheckDecide',
+                    'RestaurantTrustCheckDecideRequest',
+                    'RestaurantTrustCheckDecideReply',
+                    { employment_id: toLong(employmentId), check_id: toLong(checkId), option },
+                );
+                log('餐厅', `完成员工 #${employmentId} 信任检查决策`, { module: 'restaurant', event: 'restaurant_trust_check_decide', result: 'ok', employmentId, checkId });
+                return { ok: true, message: '已完成信任检查决策' };
+            }
+            case 'cleanSocialItems': {
+                const count = restaurant ? await executeCleanSocialItems(restaurant) : 0;
+                if (count > 0) log('餐厅', `清理餐厅捣乱道具 ${count} 个`, { module: 'restaurant', event: 'restaurant_clean_social_items', result: 'ok', count });
+                return { ok: true, count, message: count > 0 ? `已清理 ${count} 个捣乱道具` : '餐厅暂无捣乱道具' };
+            }
+            case 'exposeLearner': {
+                const hostGid = toNum(input?.hostGid) || toNum(userState.gid);
+                const learnerGid = toNum(input?.learnerGid);
+                const dispatchId = toNum(input?.dispatchId);
+                if (learnerGid <= 0 || dispatchId <= 0) throw new Error('缺少有效的 learnerGid 或 dispatchId');
+                await rpc(
+                    'gamepb.restaurantpb.RestaurantStudyService',
+                    'ExposeLearner',
+                    'RestaurantExposeLearnerRequest',
+                    'RestaurantExposeLearnerReply',
+                    { host_gid: toLong(hostGid), learner_gid: toLong(learnerGid), dispatch_id: toLong(dispatchId) },
+                );
+                log('餐厅', `揭发好友 ${learnerGid} 偷师`, { module: 'restaurant', event: 'restaurant_expose_learner', result: 'ok', learnerGid, dispatchId });
+                return { ok: true, message: `已揭发偷师者 ${learnerGid}` };
+            }
+            case 'payStudyTuition': {
+                const dispatchId = toNum(input?.dispatchId);
+                if (dispatchId <= 0) throw new Error('缺少有效的 dispatchId');
+                const reply = await rpc(
+                    'gamepb.restaurantpb.RestaurantStudyService',
+                    'PayStudyTuition',
+                    'RestaurantPayStudyTuitionRequest',
+                    'RestaurantPayStudyTuitionReply',
+                    { dispatch_id: toLong(dispatchId) },
+                );
+                log('餐厅', `支付偷师学费 #${dispatchId}`, { module: 'restaurant', event: 'restaurant_pay_tuition', result: 'ok', dispatchId });
+                return { ok: true, reply, message: '已支付偷师学费' };
+            }
             default:
                 throw new Error(`未知的餐厅操作: ${action}`);
         }
@@ -803,6 +1361,17 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                 }
             }
 
+            if (auto.restaurant_clean_social_items === true) {
+                try {
+                    const count = await executeCleanSocialItems(restaurant);
+                    if (count > 0) {
+                        log('餐厅', `清理餐厅捣乱道具 ${count} 个`, { module: 'restaurant', event: 'restaurant_clean_social_items', result: 'ok', count });
+                    }
+                } catch {
+                    // Ignore clean social item errors.
+                }
+            }
+
             if (auto.restaurant_process_orders === true) {
                 const count = await executeProcessOrders(restaurant);
                 if (count > 0) {
@@ -825,6 +1394,39 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                     }
                 } catch {
                     // Ignore unclaimable wage errors.
+                }
+            }
+
+            if (auto.restaurant_claim_employment_reward === true && employ) {
+                try {
+                    const count = await executeClaimEmploymentReward(employ);
+                    if (count > 0) {
+                        log('餐厅', `自动领取雇佣奖励 ${count} 项`, { module: 'restaurant', event: 'restaurant_claim_employment_reward', result: 'ok', count });
+                    }
+                } catch {
+                    // Ignore unclaimable employment reward errors.
+                }
+            }
+
+            if (auto.restaurant_trust_check === true) {
+                try {
+                    const count = await executeAutoTrustChecks(restaurant, employ);
+                    if (count > 0) {
+                        log('餐厅', `自动处理信任检查 ${count} 项`, { module: 'restaurant', event: 'restaurant_trust_check_decide', result: 'ok', count });
+                    }
+                } catch {
+                    // Ignore trust check errors.
+                }
+            }
+
+            if (auto.restaurant_auto_hire === true && employ) {
+                try {
+                    const count = await executeAutoHireStaff(employ);
+                    if (count > 0) {
+                        log('餐厅', `自动雇佣餐厅员工 ${count} 位`, { module: 'restaurant', event: 'restaurant_hire_staff', result: 'ok', count });
+                    }
+                } catch {
+                    // Ignore auto hire errors.
                 }
             }
 
@@ -873,6 +1475,17 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
             }
 
             let remainingStudyRecords = Array.isArray(studyDispatches?.records) ? studyDispatches.records.length : 0;
+            if (auto.restaurant_pay_tuition === true && remainingStudyRecords > 0) {
+                try {
+                    const paid = await executePayPendingTuitions(studyDispatches);
+                    if (paid > 0) {
+                        log('餐厅', `自动支付偷师学费 ${paid} 项`, { module: 'restaurant', event: 'restaurant_pay_tuition', result: 'ok', count: paid });
+                    }
+                } catch {
+                    // Ignore tuition payment errors.
+                }
+            }
+
             if (auto.restaurant_study_recall === true && remainingStudyRecords > 0) {
                 try {
                     const recalled = await executeRecallCompletedStudies(studyDispatches);

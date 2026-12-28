@@ -39,7 +39,7 @@ interface RestaurantSnapshot {
   slots?: DishSlotItem[]
   openOrders?: OrderItem[]
   trashes?: Array<{ trashId: number, placerGid: number }>
-  staffs?: Array<{ staffId: number, job: number, endAt: number, cfgId: number, employmentId: number }>
+  staffs?: Array<{ staffId: number, job: number, endAt: number, canChangeJob?: boolean, cfgId: number, employmentId: number }>
   employeeState?: {
     hireState: number
     active: Array<{ employmentId: number, expectWage: number, endAt: number, status: number }>
@@ -77,6 +77,7 @@ interface RestaurantSnapshot {
     gainedProficiency: number
     recallReadyAt: number
     endReason: number
+    tuitionCount?: number
     completed: boolean
     canRecall: boolean
   }>
@@ -87,6 +88,40 @@ interface RestaurantSnapshot {
     startAt: number
     endAt: number
   }>
+  socialItems?: Array<{
+    instanceId: number
+    itemId: number
+    placerGid: number
+  }>
+  employerState?: {
+    maxStaffs: number
+    staffCount: number
+  } | null
+  staffCandidates?: Array<{
+    cfgId: number
+    state: number
+    workingJob: number
+    endAt: number
+    hireCosts: Array<{ tierId: number, wage: number, hireSec: number }>
+  }>
+  trustChecks?: Array<{
+    employmentId: number
+    checkId: number
+    nextAction: number
+    deadlineAt: number
+  }>
+  pendingRewards?: Array<{ id: number, count: number }>
+  layout?: {
+    layoutId: number
+    name: string
+    active: boolean
+  } | null
+  expansion?: {
+    x: number
+    y: number
+    count: number
+  } | null
+  decorLevels?: Array<{ level: number, requiredScore: number }>
 }
 
 const accountStore = useAccountStore()
@@ -97,6 +132,16 @@ const actionBusy = ref<string | null>(null)
 const errorMsg = ref('')
 const actionNotice = ref('')
 const snapshot = ref<RestaurantSnapshot | null>(null)
+
+const renameInput = ref('')
+const characterIdInput = ref(1)
+const cuisineIdInput = ref(1)
+const dishIdInput = ref(0)
+const layoutIdInput = ref(1)
+const expandX = ref(1)
+const expandY = ref(0)
+const furnitureIdInput = ref(0)
+const placeIdsInput = ref('1,2')
 
 const unlockedSlots = computed(() => (snapshot.value?.slots || []).filter(s => s.unlocked))
 const readyOrderCount = computed(() => (snapshot.value?.openOrders || []).filter(o => o.ready).length)
@@ -318,6 +363,24 @@ onMounted(() => {
         >
           {{ snapshot.growthFund ? `领爆单计划 (${snapshot.growthFund.claimableCount})` : '爆单计划' }}
         </BaseButton>
+        <BaseButton
+          size="sm"
+          variant="secondary"
+          :loading="actionBusy === 'cleanSocialItems'"
+          :disabled="!!actionBusy || !(snapshot.socialItems?.length)"
+          @click="runAction('cleanSocialItems')"
+        >
+          清理捣乱道具 ({{ snapshot.socialItems?.length || 0 }})
+        </BaseButton>
+        <BaseButton
+          size="sm"
+          variant="secondary"
+          :loading="actionBusy === 'claimEmploymentReward'"
+          :disabled="!!actionBusy"
+          @click="runAction('claimEmploymentReward')"
+        >
+          领取雇佣奖励 ({{ snapshot.pendingRewards?.length || 0 }})
+        </BaseButton>
       </div>
 
       <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
@@ -351,6 +414,160 @@ onMounted(() => {
                 :style="{ width: `${slot.capacity > 0 ? Math.min(100, Math.round((slot.remaining / slot.capacity) * 100)) : 0}%` }"
               />
             </div>
+            <div class="flex justify-end gap-1.5 pt-1">
+              <BaseButton
+                size="sm"
+                variant="secondary"
+                :disabled="!!actionBusy || slot.remaining >= slot.capacity"
+                @click="runAction('restockSlot', { slotId: slot.slotId, dishId: slot.dishId, count: Math.max(1, slot.capacity - slot.remaining) })"
+              >
+                补满
+              </BaseButton>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid gap-4 lg:grid-cols-2">
+        <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
+          <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
+            餐厅设置与装修布局
+          </h3>
+          <div class="text-xs text-gray-500 dark:text-gray-400">
+            当前布局：{{ snapshot.layout?.name || `布局 #${snapshot.layout?.layoutId || 0}` }} · 场地：{{ snapshot.expansion ? `${snapshot.expansion.x}x${snapshot.expansion.y}` : '-' }}
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <input
+              v-model="renameInput"
+              type="text"
+              placeholder="输入新餐厅名称"
+              class="w-36 border border-gray-300 rounded px-2 py-1 dark:border-gray-700 dark:bg-gray-900"
+            >
+            <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy || !renameInput.trim()" @click="runAction('renameRestaurant', { name: renameInput.trim() })">
+              改名
+            </BaseButton>
+            <input
+              v-model.number="characterIdInput"
+              type="number"
+              min="1"
+              class="w-20 border border-gray-300 rounded px-2 py-1 dark:border-gray-700 dark:bg-gray-900"
+            >
+            <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy" @click="runAction('setCharacter', { characterId: characterIdInput })">
+              换形象
+            </BaseButton>
+            <input
+              v-model.number="cuisineIdInput"
+              type="number"
+              min="1"
+              class="w-20 border border-gray-300 rounded px-2 py-1 dark:border-gray-700 dark:bg-gray-900"
+            >
+            <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy" @click="runAction('selectCuisine', { cuisineId: cuisineIdInput })">
+              选菜系
+            </BaseButton>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <input
+              v-model.number="layoutIdInput"
+              type="number"
+              min="1"
+              placeholder="布局ID"
+              class="w-20 border border-gray-300 rounded px-2 py-1 dark:border-gray-700 dark:bg-gray-900"
+            >
+            <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy" @click="runAction('switchLayout', { layoutId: layoutIdInput })">
+              切换布局
+            </BaseButton>
+            <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy" @click="runAction('buyLayout', { layoutId: layoutIdInput })">
+              购买布局
+            </BaseButton>
+            <input
+              v-model.number="expandX"
+              type="number"
+              min="0"
+              class="w-16 border border-gray-300 rounded px-2 py-1 dark:border-gray-700 dark:bg-gray-900"
+            >
+            <input
+              v-model.number="expandY"
+              type="number"
+              min="0"
+              class="w-16 border border-gray-300 rounded px-2 py-1 dark:border-gray-700 dark:bg-gray-900"
+            >
+            <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy" @click="runAction('expandLayout', { xCells: expandX, yCells: expandY })">
+              扩建场地
+            </BaseButton>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <input
+              v-model.number="furnitureIdInput"
+              type="number"
+              min="1"
+              placeholder="家具实例ID"
+              class="w-28 border border-gray-300 rounded px-2 py-1 dark:border-gray-700 dark:bg-gray-900"
+            >
+            <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy || furnitureIdInput <= 0" @click="runAction('upgradeFurniture', { instanceId: furnitureIdInput })">
+              升级家具
+            </BaseButton>
+          </div>
+        </div>
+
+        <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
+          <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
+            菜谱研发与员工管理
+          </h3>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <input
+              v-model.number="dishIdInput"
+              type="number"
+              min="1"
+              placeholder="菜品 dishId"
+              class="w-28 border border-gray-300 rounded px-2 py-1 dark:border-gray-700 dark:bg-gray-900"
+            >
+            <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy || dishIdInput <= 0" @click="runAction('researchRecipe', { dishId: dishIdInput })">
+              研发
+            </BaseButton>
+            <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy || dishIdInput <= 0" @click="runAction('speedUpRecipe', { dishId: dishIdInput, count: 1 })">
+              加速研发
+            </BaseButton>
+            <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy || dishIdInput <= 0" @click="runAction('revealRecipe', { dishId: dishIdInput })">
+              揭晓
+            </BaseButton>
+            <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy || dishIdInput <= 0" @click="runAction('trialRecipe', { dishId: dishIdInput, ingredientIds: [] })">
+              试做
+            </BaseButton>
+          </div>
+          <div class="text-xs text-gray-500 dark:text-gray-400">
+            在职员工：{{ snapshot.staffs?.length || 0 }} / {{ snapshot.employerState?.maxStaffs || 0 }} · 候选员工：{{ snapshot.staffCandidates?.length || 0 }}
+          </div>
+          <div v-if="snapshot.staffs?.length" class="space-y-1.5">
+            <div
+              v-for="s in snapshot.staffs"
+              :key="s.staffId"
+              class="flex items-center justify-between gap-2 border border-gray-200 rounded px-2.5 py-1.5 text-xs dark:border-gray-700"
+            >
+              <span>员工 #{{ s.cfgId || s.staffId }} · 岗位 {{ s.job }}</span>
+              <div class="flex gap-1.5">
+                <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy || !s.canChangeJob" @click="runAction('changeStaffJob', { employmentId: s.employmentId, job: s.job === 1 ? 2 : 1 })">
+                  换岗
+                </BaseButton>
+                <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy" @click="runAction('trustCheckStart', { employmentId: s.employmentId, option: 1 })">
+                  信任检查
+                </BaseButton>
+                <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy" @click="runAction('dismissStaff', { employmentId: s.employmentId })">
+                  解雇
+                </BaseButton>
+              </div>
+            </div>
+          </div>
+          <div v-if="snapshot.staffCandidates?.length" class="flex flex-wrap gap-1.5">
+            <BaseButton
+              v-for="cand in snapshot.staffCandidates.slice(0, 4)"
+              :key="cand.cfgId"
+              size="sm"
+              variant="secondary"
+              :disabled="!!actionBusy"
+              @click="runAction('hireStaff', { cfgId: cand.cfgId, tierId: cand.hireCosts?.[0]?.tierId || 1, job: 1 })"
+            >
+              雇佣 #{{ cand.cfgId }}
+            </BaseButton>
           </div>
         </div>
       </div>
@@ -376,14 +593,25 @@ onMounted(() => {
                 进度 {{ item.learnedSec }}s / {{ item.planStudySec }}s · 熟练度 {{ item.gainedProficiency }} / {{ item.expectedProficiency }}
               </div>
             </div>
-            <BaseButton
-              size="sm"
-              variant="secondary"
-              :disabled="!!actionBusy || !item.canRecall"
-              @click="runAction('recallStudy', { dispatchId: item.dispatchId })"
-            >
-              {{ item.completed ? '召回领奖' : '召回' }}
-            </BaseButton>
+            <div class="flex gap-1.5">
+              <BaseButton
+                v-if="(item.tuitionCount || 0) > 0"
+                size="sm"
+                variant="secondary"
+                :disabled="!!actionBusy"
+                @click="runAction('payStudyTuition', { dispatchId: item.dispatchId })"
+              >
+                交学费
+              </BaseButton>
+              <BaseButton
+                size="sm"
+                variant="secondary"
+                :disabled="!!actionBusy || !item.canRecall"
+                @click="runAction('recallStudy', { dispatchId: item.dispatchId })"
+              >
+                {{ item.completed ? '召回领奖' : '召回' }}
+              </BaseButton>
+            </div>
           </div>
         </div>
       </div>
@@ -406,22 +634,50 @@ onMounted(() => {
                 结束时间：{{ formatDateTime(learner.endAt * 1000) }}
               </div>
             </div>
-            <BaseButton
-              size="sm"
-              variant="secondary"
-              :disabled="!!actionBusy"
-              @click="runAction('evictLearner', { learnerGid: learner.learnerGid, dispatchId: learner.dispatchId })"
-            >
-              驱赶
-            </BaseButton>
+            <div class="flex gap-1.5">
+              <BaseButton
+                size="sm"
+                variant="secondary"
+                :disabled="!!actionBusy"
+                @click="runAction('exposeLearner', { learnerGid: learner.learnerGid, dispatchId: learner.dispatchId })"
+              >
+                揭发
+              </BaseButton>
+              <BaseButton
+                size="sm"
+                variant="secondary"
+                :disabled="!!actionBusy"
+                @click="runAction('evictLearner', { learnerGid: learner.learnerGid, dispatchId: learner.dispatchId })"
+              >
+                驱赶
+              </BaseButton>
+            </div>
           </div>
         </div>
       </div>
 
       <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
-        <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
-          进行中订单（{{ snapshot.openOrders?.length || 0 }}）
-        </h3>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
+            进行中订单（{{ snapshot.openOrders?.length || 0 }}）
+          </h3>
+          <div class="flex items-center gap-2 text-xs">
+            <input
+              v-model="placeIdsInput"
+              type="text"
+              placeholder="桌位ID 如 1,2"
+              class="w-28 border border-gray-300 rounded px-2 py-1 dark:border-gray-700 dark:bg-gray-900"
+            >
+            <BaseButton
+              size="sm"
+              variant="secondary"
+              :disabled="!!actionBusy"
+              @click="runAction('placeOrders', { placeIds: placeIdsInput.split(',').map(v => Number(v.trim())).filter(n => n > 0) })"
+            >
+              接待下单
+            </BaseButton>
+          </div>
+        </div>
         <div v-if="!snapshot.openOrders?.length" class="text-xs text-gray-500 dark:text-gray-400">
           当前没有进行中的订单。
         </div>

@@ -458,6 +458,11 @@ message ActivityData {
     CharityRedFlowerData charity_red_flower = 116;
     WeatherActivityTasks weather_tasks = 117;
     WeatherResearchData weather_research = 118;
+    ActivityBodyTask task = 124;
+    ActivityBodyInviteFriend invite_friend = 125;
+    ActivityBodyGlobalCount global_count = 126;
+    ActivityBodyInviteGift invite_gift = 131;
+    ActivityBodyAnnualReport report = 134;
 }
 
 // 客户端 ActivityBodyWish（活动类型 36，2026 雪乡围炉祈愿）。
@@ -887,6 +892,216 @@ message ActivityOperateReply {
     YshfCommissionReply yshf_commission = 199;
     WishDoRsp wish_do = 231;
     WishGetHistoryRsp wish_get_history = 232;
+    TaskClaimRsp task_claim = 182;
+    ReportClaimRewardRsp report_claim_reward = 237;
+}
+
+message ActivityTaskInfo {
+    int64 task_id = 1;
+    int64 progress = 2;
+    int64 target = 3;
+    int32 status = 4;
+    repeated corepb.Item reward = 5;
+    string desc = 6;
+    int64 unlock_day = 7;
+}
+
+message TaskTierInfo {
+    int64 tier_id = 1;
+    int64 threshold = 2;
+    repeated corepb.Item reward = 3;
+    int32 status = 4;
+}
+
+message ActivityBodyTask {
+    repeated ActivityTaskInfo tasks = 1;
+    int64 tier_points = 2;
+    repeated TaskTierInfo tiers = 3;
+}
+
+message TaskTierClaimReq {
+    int64 tier_id = 1;
+}
+
+message InviteGiftTierInfo {
+    int64 tier_id = 1;
+    int64 required_invites = 2;
+    repeated corepb.Item reward = 3;
+    int32 status = 4;
+    int64 progress = 5;
+}
+
+message ActivityBodyInviteGift {
+    int64 valid_invites = 1;
+    repeated InviteGiftTierInfo tiers = 2;
+    int32 my_invitee_type = 4;
+    int64 buff_expire_at = 5;
+}
+
+message InviteGiftClaimAllReq {}
+
+message InviteGiftClaimSelfReq {}
+
+message InviteFriendTierInfo {
+    int64 tier_id = 1;
+    int64 threshold = 2;
+    repeated corepb.Item reward = 3;
+    int32 status = 4;
+}
+
+message ActivityBodyInviteFriend {
+    repeated InviteFriendTierInfo tiers = 1;
+}
+
+message InviteFriendTierClaimReq {
+    int64 tier_id = 1;
+}
+
+message GlobalCountTierInfo {
+    int64 tier_id = 1;
+    int64 need_total = 2;
+    repeated corepb.Item reward = 3;
+    int32 status = 4;
+}
+
+message ActivityBodyGlobalCount {
+    int64 total = 1;
+    repeated GlobalCountTierInfo tiers = 2;
+}
+
+message GlobalCountClaimTierReq {
+    int64 tier_id = 1;
+}
+
+message MegaEventClaimAllReq {}
+
+message FriendRecallClaimRecallRewardReq {}
+
+message FriendRecallClaimReturnGiftReq {}
+
+message TaskClaimReq {
+    int64 task_id = 1;
+}
+
+message TaskClaimRsp {
+    repeated int64 claimed_task_ids = 1;
+    repeated corepb.Item awards = 2;
+}
+
+message AnnualReportReward {
+    int64 reward_id = 1;
+    repeated corepb.Item reward_items = 2;
+    bool claimed = 3;
+}
+
+message ActivityBodyAnnualReport {
+    repeated int32 term_ids = 2;
+    repeated AnnualReportReward rewards = 3;
+}
+
+message ReportClaimRewardReq {
+    int64 reward_id = 1;
+}
+
+message ReportClaimRewardRsp {
+    int64 reward_id = 1;
+    repeated corepb.Item awards = 2;
+}
+
+message DailySigninClaimReq {
+    int64 reward_id = 1;
+}
+
+message DailySigninClaimRsp {
+    repeated corepb.Item awards = 1;
+}
+
+message ActivityBodyDailySignin {
+    bool claimed_today = 1;
+}
+
+message DailySigninActivityData {
+    ActivityContent activity = 1;
+    repeated DailySigninActivityData children = 2;
+    ActivityBodyDailySignin daily_signin = 103;
+}
+
+message DailySigninActivityListReply {
+    repeated DailySigninActivityData activities = 1;
+}
+
+message DailySigninOperateRequest {
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    DailySigninClaimReq daily_signin_claim = 103;
+}
+
+message DailySigninOperateReply {
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    DailySigninActivityData data = 3;
+    repeated corepb.Item rewards = 104;
+    DailySigninClaimRsp daily_signin_claim = 103;
+}
+
+message ActivityTaskClaimRequest {
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    TaskClaimReq task_claim = 182;
+}
+
+message ActivityReportClaimRequest {
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    ReportClaimRewardReq report_claim_reward = 237;
+}
+
+message ActivityTaskTierClaimRequest {
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    TaskTierClaimReq task_tier_claim = 183;
+}
+
+message ActivityInviteGiftClaimAllRequest {
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    InviteGiftClaimAllReq invite_gift_claim_all = 210;
+}
+
+message ActivityInviteGiftClaimSelfRequest {
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    InviteGiftClaimSelfReq invite_gift_claim_self = 212;
+}
+
+message ActivityInviteFriendTierClaimRequest {
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    InviteFriendTierClaimReq invite_friend_tier_claim = 184;
+}
+
+message ActivityGlobalCountClaimTierRequest {
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    GlobalCountClaimTierReq global_count_claim_tier = 185;
+}
+
+message ActivityMegaEventClaimAllRequest {
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    MegaEventClaimAllReq mega_event_claim_all = 119;
+}
+
+message ActivityFriendRecallClaimRecallRewardRequest {
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    FriendRecallClaimRecallRewardReq friend_recall_claim_recall_reward = 117;
+}
+
+message ActivityFriendRecallClaimReturnGiftRequest {
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    FriendRecallClaimReturnGiftReq friend_recall_claim_return_gift = 118;
 }
 
 message ExchangeShopResult {

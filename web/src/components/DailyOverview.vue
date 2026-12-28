@@ -12,6 +12,8 @@ const GIFT_ICONS: Record<string, string> = {
   daily_share: 'i-carbon-share',
   vip_daily_gift: 'i-carbon-star',
   month_card_gift: 'i-carbon-calendar',
+  red_packet_gift: 'i-carbon-gift',
+  qq_group_gift: 'i-carbon-group',
 }
 
 function getGiftIcon(key: string) {

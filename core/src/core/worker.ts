@@ -15,6 +15,9 @@ const { processInviteCodes } = require('../services/invite');
 const { autoBuyFertilizer, checkAndBuyFertilizerBoth, buyFreeGifts, getFreeGiftDailyState } = require('../services/mall');
 const { performDailyMonthCardGift, getMonthCardDailyState } = require('../services/monthcard');
 const { performDailyVipGift, getVipDailyState } = require('../services/qqvip');
+const { performDailyRedPackets, getRedPacketDailyState } = require('../services/redpacket');
+const { performQQGroupReward, getQQGroupDailyState } = require('../services/qqgroup');
+const { performActivityAutoRewards } = require('../services/activity-auto-rewards');
 const { runExclusiveAutomationTask } = require('../services/automation-lock');
 const ranchAutomation = require('../services/ranch/automation');
 const restaurantAutomation = require('../services/restaurant');
@@ -287,6 +290,9 @@ async function runDailyRoutines(force: boolean = false): Promise<void> {
         await performDailyMonthCardGift(force);
         await buyFreeGifts(force);
         await performDailyVipGift(force);
+        await performDailyRedPackets(force);
+        await performQQGroupReward(force);
+        await performActivityAutoRewards(force);
     } catch (e: any) {
         log('系统', `每日任务调度失败: ${e.message}`, { module: 'system', event: '每日任务', result: 'error' });
     }
@@ -1278,6 +1284,8 @@ async function getDailyGiftOverview(propagateErrors: boolean = false): Promise<a
     const share = getShareDailyState ? getShareDailyState() : { doneToday: false, lastClaimAt: 0 };
     const vip = getVipDailyState ? getVipDailyState() : { doneToday: false, lastClaimAt: 0 };
     const month = getMonthCardDailyState ? getMonthCardDailyState() : { doneToday: false, lastClaimAt: 0 };
+    const redPacket = getRedPacketDailyState ? getRedPacketDailyState() : { doneToday: false, lastClaimAt: 0 };
+    const qqGroup = getQQGroupDailyState ? getQQGroupDailyState() : { doneToday: false, lastClaimAt: 0 };
 
     return {
         date: getSystemDateKey(),
@@ -1351,6 +1359,25 @@ async function getDailyGiftOverview(propagateErrors: boolean = false): Promise<a
                 hasCard: Object.hasOwn(month, 'hasCard') ? !!month.hasCard : undefined,
                 hasClaimable: Object.hasOwn(month, 'hasClaimable') ? !!month.hasClaimable : undefined,
                 result: month.result || '',
+            },
+            {
+                key: 'red_packet_gift',
+                label: '每日红包',
+                enabled: true,
+                doneToday: !!redPacket.doneToday,
+                lastAt: Number(redPacket.lastClaimAt || redPacket.lastCheckAt || 0),
+                canClaim: typeof redPacket.canClaim === 'boolean' ? redPacket.canClaim : null,
+                result: redPacket.result || '',
+                lastError: redPacket.lastError || '',
+            },
+            {
+                key: 'qq_group_gift',
+                label: 'QQ群福利',
+                enabled: CONFIG.platform === 'qq',
+                doneToday: !!qqGroup.doneToday,
+                lastAt: Number(qqGroup.lastClaimAt || qqGroup.lastCheckAt || 0),
+                result: qqGroup.result || '',
+                lastError: qqGroup.lastError || '',
             },
         ],
     };

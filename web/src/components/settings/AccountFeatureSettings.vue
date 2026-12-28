@@ -1127,9 +1127,29 @@ watch(() => props.currentAccountId, loadQixiFriends)
                     label="自动清理自家垃圾"
                   />
                   <BaseSwitch
+                    v-model="automation.automation.restaurant_clean_social_items"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动清理捣乱道具"
+                  />
+                  <BaseSwitch
                     v-model="automation.automation.restaurant_claim_wage"
                     :disabled="saving || automation.automation.restaurant_enabled !== true"
                     label="自动领取打工工资"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_claim_employment_reward"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动领取雇佣奖励"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_auto_hire"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动雇佣空缺员工"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_trust_check"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动处理信任检查"
                   />
                   <BaseSwitch
                     v-model="automation.automation.restaurant_share"
@@ -1170,6 +1190,11 @@ watch(() => props.currentAccountId, loadQixiFriends)
                     v-model="automation.automation.restaurant_study_dispatch"
                     :disabled="saving || automation.automation.restaurant_enabled !== true"
                     label="自动派去好友餐厅偷师"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_pay_tuition"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动支付偷师学费"
                   />
                   <BaseSwitch
                     v-model="automation.automation.restaurant_evict_learners"

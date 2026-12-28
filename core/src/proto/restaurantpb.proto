@@ -14,12 +14,38 @@ message RestaurantProfile {
     int64 character_id = 5;
 }
 
+message Buff {
+    int32 type = 1;
+    int64 grade = 2;
+    int64 effect_value = 3;
+    int64 day_start = 4;
+    string name = 5;
+    int64 end_time = 6;
+    int64 cfg_id = 7;
+    int64 scope_kind = 8;
+    int64 scope_role = 9;
+}
+
+message TrustCheck {
+    int64 check_id = 1;
+    int64 started_at = 2;
+    int64 deadline_at = 3;
+    int32 sender_option = 4;
+    int32 receiver_option = 5;
+    bool by_timeout = 6;
+    int32 next_action = 7;
+    bool has_unread_result = 8;
+    corepb.Item cost_item = 11;
+}
+
 message Staff {
     int64 staff_id = 1;
     int32 job = 3;
+    repeated Buff buffs = 4;
     int64 end_at = 5;
     bool can_change_job = 6;
     int64 cfg_id = 7;
+    repeated TrustCheck trust_checks = 8;
     int64 employment_id = 9;
 }
 
@@ -68,10 +94,36 @@ message Trash {
     int64 appearance_id = 4;
 }
 
+message SocialItem {
+    int64 instance_id = 1;
+    int64 item_id = 2;
+    int64 placer_gid = 3;
+    int64 expires_at = 4;
+    int64 use_config_id = 5;
+    int64 x = 6;
+    int64 y = 7;
+    string placer_avatar_url = 8;
+}
+
 message SocialView {
-    repeated Trash trashes = 1;
-    int64 remaining_throw_times = 2;
-    int64 remaining_capacity = 4;
+    repeated Trash trashes = 2;
+    repeated SocialItem social_items = 3;
+    bool can_clean_trash = 4;
+}
+
+message Layout {
+    int64 layout_id = 1;
+    string name = 2;
+    bool active = 3;
+    bool has_saved_layout = 4;
+    int64 last_save_at = 5;
+    int64 version = 6;
+}
+
+message Expansion {
+    int64 x = 1;
+    int64 y = 2;
+    int64 count = 3;
 }
 
 message Restaurant {
@@ -80,7 +132,10 @@ message Restaurant {
     repeated Staff staffs = 3;
     DishSlots dish_slots = 4;
     repeated Order open_orders = 5;
+    Layout layout = 6;
+    Expansion expansion = 7;
     OfflineSettlement offline_settlement = 9;
+    repeated HostLearner learners = 11;
     SocialView social = 12;
 }
 
@@ -130,8 +185,14 @@ message CleanTrashReply {
     repeated corepb.Item rewards = 1;
 }
 
+message EmployerState {
+    repeated Staff staffs = 1;
+    int64 max_staffs = 2;
+}
+
 message Employment {
     int64 employment_id = 1;
+    repeated Buff buffs = 4;
     int64 start_at = 5;
     int64 end_at = 6;
     int64 expect_wage = 7;
@@ -139,6 +200,7 @@ message Employment {
     int32 status = 9;
     int64 work_sec = 10;
     int32 reason = 11;
+    repeated TrustCheck trust_checks = 12;
     int32 job = 13;
     int64 settled_wage = 14;
 }
@@ -147,12 +209,15 @@ message EmployeeState {
     int32 hire_state = 1;
     repeated Employment active = 2;
     repeated Employment history = 3;
+    repeated Buff today_buffs = 4;
 }
 
 message GetEmployOverviewRequest {}
 
 message GetEmployOverviewResponse {
+    EmployerState employer_state = 1;
     EmployeeState employee_state = 2;
+    repeated Buff active_buffs = 3;
 }
 
 message ClaimWageRequest {
@@ -177,12 +242,28 @@ message ResearchRecipeRequest {
     int64 dish_id = 1;
 }
 
+message RecipeResearchProgress {
+    int64 start_at_ms = 1;
+    int64 duration_ms = 2;
+    int64 end_at_ms = 3;
+    bool popup_unshown = 4;
+}
+
+message RecipeTrialProgress {
+    int64 fail_count = 1;
+    bool can_reveal = 2;
+    repeated int64 ingredient_ids = 3;
+}
+
 message RecipeProgress {
     int64 dish_id = 1;
     int32 recipe_state = 2;
     bool has_red_dot = 3;
     int32 learn_source = 4;
     int64 proficiency = 5;
+    RecipeResearchProgress research_progress = 6;
+    RecipeTrialProgress trial_progress = 7;
+    bool researchable_red_dot_viewed = 8;
 }
 
 message ResearchRecipeReply {
@@ -387,3 +468,185 @@ message CleanSocialItemsRequest {
 }
 
 message CleanSocialItemsReply {}
+
+message OrderFlowControl {
+    int64 token_window = 1;
+    int64 max_speedup_rate = 2;
+    int64 speedup_threshold = 3;
+}
+
+message GetAllRecipeProgressRequest {}
+
+message RecipeProgressOverview {
+    int64 restock_threshold_permyriad = 1;
+    int64 low_stock_threshold_permyriad = 2;
+}
+
+message SelectCuisineRequest {
+    int64 cuisine_id = 1;
+}
+
+message SelectCuisineReply {}
+
+message ReplaceDishRequest {
+    int64 slot_id = 1;
+    int64 dish_id = 2;
+}
+
+message ReplaceDishReply {}
+
+message RecycleDishRequest {
+    int64 slot_id = 1;
+    int64 dish_id = 2;
+    int64 count = 3;
+}
+
+message RecycleDishReply {}
+
+message CreateRestaurantRequest {
+    string name = 1;
+    int64 cuisine_id = 2;
+    int64 character_id = 3;
+}
+
+message CreateRestaurantReply {
+    Restaurant restaurant = 1;
+}
+
+message RenameRestaurantRequest {
+    string name = 1;
+}
+
+message RenameRestaurantReply {}
+
+message SetRestaurantCharacterRequest {
+    int64 character_id = 1;
+}
+
+message SetRestaurantCharacterReply {}
+
+message LayoutSet {
+    int64 active_layout_id = 1;
+}
+
+message GetLayoutSetRequest {}
+
+message GetLayoutSetReply {
+    LayoutSet layout_set = 1;
+    Expansion expansion = 3;
+}
+
+message GetLayoutRequest {}
+
+message GetLayoutReply {
+    Layout layout = 1;
+    Expansion expansion = 2;
+}
+
+message BuyLayoutRequest {
+    int64 layout_id = 1;
+    repeated corepb.Item expected_costs = 2;
+}
+
+message BuyLayoutReply {}
+
+message SwitchLayoutRequest {
+    int64 layout_id = 1;
+}
+
+message SwitchLayoutReply {}
+
+message ExpandLayoutRequest {
+    int64 x_cells = 1;
+    int64 y_cells = 2;
+}
+
+message ExpandLayoutReply {}
+
+message GetBuildInventoryRequest {}
+
+message GetBuildInventoryReply {
+    int32 type = 1;
+    int64 start_level = 2;
+    int64 end_level = 3;
+}
+
+message GetFurnitureLimitsRequest {}
+
+message GetFurnitureLimitsReply {}
+
+message HireCostPreview {
+    int64 tier_id = 1;
+    int64 wage = 2;
+    int64 hire_sec = 3;
+}
+
+message StaffCandidate {
+    repeated Buff buffs = 3;
+    int32 state = 4;
+    int64 end_at = 5;
+    repeated HireCostPreview hire_costs = 7;
+    int32 working_job = 8;
+    int64 cfg_id = 9;
+}
+
+message GetStaffCandidatesRequest {
+    int64 ark_sharer_gid = 1;
+    string ark_token = 2;
+}
+
+message GetStaffCandidatesResponse {
+    repeated StaffCandidate candidates = 1;
+}
+
+message HireTarget {
+    int32 source = 1;
+    int64 target_id = 2;
+    int64 tier_id = 3;
+    int32 job = 4;
+    string ark_token = 5;
+    int64 cfg_id = 6;
+}
+
+message HireStaffRequest {
+    repeated HireTarget targets = 1;
+}
+
+message HireResult {
+    int32 source = 1;
+    int64 gid = 2;
+    int64 code = 3;
+    Staff staff = 4;
+}
+
+message HireStaffResponse {
+    repeated HireResult results = 1;
+    corepb.Item total_cost = 2;
+}
+
+message ChangeStaffJobRequest {
+    int64 employment_id = 1;
+    int32 job = 2;
+}
+
+message ChangeStaffJobReply {}
+
+message DismissStaffRequest {
+    int64 employment_id = 1;
+}
+
+message DismissStaffReply {}
+
+message GetEmploymentRecordsRequest {}
+
+message GetEmploymentRecordsResponse {
+    repeated corepb.Item pending_rewards = 2;
+}
+
+message ExposeLearnerRequest {
+    int64 host_gid = 1;
+    int64 learner_gid = 2;
+    int64 dispatch_id = 3;
+}
+
+message ExposeLearnerReply {}

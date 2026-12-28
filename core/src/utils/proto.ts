@@ -39,6 +39,7 @@ async function loadProto(): Promise<void> {
         getResourcePath('proto', 'mallpb.proto'),
         getResourcePath('proto', 'mysteryshoppb.proto'),
         getResourcePath('proto', 'redpacketpb.proto'),
+        getResourcePath('proto', 'qqgrouppb.proto'),
         getResourcePath('proto', 'qqvippb.proto'),
         getResourcePath('proto', 'sharepb.proto'),
         getResourcePath('proto', 'illustratedpb.proto'),
@@ -127,6 +128,42 @@ async function loadProto(): Promise<void> {
         'TrustCheckDecideReply',
         'CleanSocialItemsRequest',
         'CleanSocialItemsReply',
+        'GetAllRecipeProgressRequest',
+        'RecipeProgressOverview',
+        'SelectCuisineRequest',
+        'SelectCuisineReply',
+        'ReplaceDishRequest',
+        'ReplaceDishReply',
+        'RecycleDishRequest',
+        'RecycleDishReply',
+        'CreateRestaurantRequest',
+        'CreateRestaurantReply',
+        'RenameRestaurantRequest',
+        'RenameRestaurantReply',
+        'SetRestaurantCharacterRequest',
+        'SetRestaurantCharacterReply',
+        'GetLayoutSetRequest',
+        'GetLayoutSetReply',
+        'GetLayoutRequest',
+        'GetLayoutReply',
+        'BuyLayoutRequest',
+        'BuyLayoutReply',
+        'SwitchLayoutRequest',
+        'SwitchLayoutReply',
+        'ExpandLayoutRequest',
+        'ExpandLayoutReply',
+        'GetStaffCandidatesRequest',
+        'GetStaffCandidatesResponse',
+        'HireStaffRequest',
+        'HireStaffResponse',
+        'ChangeStaffJobRequest',
+        'ChangeStaffJobReply',
+        'DismissStaffRequest',
+        'DismissStaffReply',
+        'GetEmploymentRecordsRequest',
+        'GetEmploymentRecordsResponse',
+        'ExposeLearnerRequest',
+        'ExposeLearnerReply',
     ]) {
         types[`Restaurant${name}`] = root.lookupType(`gamepb.restaurantpb.${name}`);
     }
@@ -295,6 +332,23 @@ async function loadProto(): Promise<void> {
     types.GetTodayClaimStatusReply = root.lookupType('gamepb.redpacketpb.GetTodayClaimStatusReply');
     types.ClaimRedPacketRequest = root.lookupType('gamepb.redpacketpb.ClaimRedPacketRequest');
     types.ClaimRedPacketReply = root.lookupType('gamepb.redpacketpb.ClaimRedPacketReply');
+
+    for (const name of [
+        'GetBindInfoRequest',
+        'GetBindInfoReply',
+        'GetCommunityInfoRequest',
+        'GetCommunityInfoReply',
+        'ClaimCommunityRewardRequest',
+        'ClaimCommunityRewardReply',
+        'BindCommunityRequest',
+        'BindCommunityReply',
+        'LeaveCommunityRequest',
+        'LeaveCommunityReply',
+        'GetMyAuthGroupsRequest',
+        'GetMyAuthGroupsReply',
+    ]) {
+        types[`QQGroup${name}`] = root.lookupType(`gamepb.qqgrouppb.${name}`);
+    }
     types.GetMallListBySlotTypeRequest = root.lookupType('gamepb.mallpb.GetMallListBySlotTypeRequest');
     types.GetMallListBySlotTypeResponse = root.lookupType('gamepb.mallpb.GetMallListBySlotTypeResponse');
     types.MallGoods = root.lookupType('gamepb.mallpb.MallGoods');
@@ -399,6 +453,19 @@ async function loadProto(): Promise<void> {
     // 活动中心
     types.ActivityListRequest = root.lookupType('gamepb.activitypb.ActivityListRequest');
     types.ActivityListReply = root.lookupType('gamepb.activitypb.ActivityListReply');
+    types.DailySigninActivityListReply = root.lookupType('gamepb.activitypb.DailySigninActivityListReply');
+    types.DailySigninOperateRequest = root.lookupType('gamepb.activitypb.DailySigninOperateRequest');
+    types.DailySigninOperateReply = root.lookupType('gamepb.activitypb.DailySigninOperateReply');
+    types.ActivityTaskClaimRequest = root.lookupType('gamepb.activitypb.ActivityTaskClaimRequest');
+    types.ActivityTaskTierClaimRequest = root.lookupType('gamepb.activitypb.ActivityTaskTierClaimRequest');
+    types.ActivityInviteFriendTierClaimRequest = root.lookupType('gamepb.activitypb.ActivityInviteFriendTierClaimRequest');
+    types.ActivityGlobalCountClaimTierRequest = root.lookupType('gamepb.activitypb.ActivityGlobalCountClaimTierRequest');
+    types.ActivityMegaEventClaimAllRequest = root.lookupType('gamepb.activitypb.ActivityMegaEventClaimAllRequest');
+    types.ActivityFriendRecallClaimRecallRewardRequest = root.lookupType('gamepb.activitypb.ActivityFriendRecallClaimRecallRewardRequest');
+    types.ActivityFriendRecallClaimReturnGiftRequest = root.lookupType('gamepb.activitypb.ActivityFriendRecallClaimReturnGiftRequest');
+    types.ActivityInviteGiftClaimAllRequest = root.lookupType('gamepb.activitypb.ActivityInviteGiftClaimAllRequest');
+    types.ActivityInviteGiftClaimSelfRequest = root.lookupType('gamepb.activitypb.ActivityInviteGiftClaimSelfRequest');
+    types.ActivityReportClaimRequest = root.lookupType('gamepb.activitypb.ActivityReportClaimRequest');
     types.SetSplashedRequest = root.lookupType('gamepb.activitypb.SetSplashedRequest');
     types.SetSplashedReply = root.lookupType('gamepb.activitypb.SetSplashedReply');
     types.GetGroupRequest = root.lookupType('gamepb.activitypb.GetGroupRequest');
