@@ -20,6 +20,7 @@ interface DishSlotItem {
   unlocked: boolean
   slotType: number
   dishId: number
+  dishName?: string
   remaining: number
   capacity: number
 }
@@ -170,7 +171,7 @@ const filteredRestaurantLogs = computed(() => {
       return false
     if (logCategory.value === 'reward' && !['restaurant_task', 'restaurant_growth_fund', 'restaurant_daily_share', 'restaurant_claim_wage', 'restaurant_claim_employment_reward'].includes(evt) && !msg.includes('领取'))
       return false
-    if (logCategory.value === 'order' && !['restaurant_process_orders', 'restaurant_place_orders', 'restaurant_restock', 'restaurant_research', 'restaurant_reveal_recipe', 'restaurant_replace_dish'].includes(evt))
+    if (logCategory.value === 'order' && !['restaurant_process_orders', 'restaurant_place_orders', 'restaurant_restock', 'restaurant_research', 'restaurant_reveal_recipe', 'restaurant_replace_dish', 'restaurant_trial_recipe'].includes(evt))
       return false
     if (logCategory.value === 'study' && !['restaurant_study_dispatch', 'restaurant_study_recall', 'restaurant_pay_tuition', 'restaurant_evict_learner', 'restaurant_hire_staff', 'restaurant_trust_check_decide', 'restaurant_trust_check_start'].includes(evt))
       return false
@@ -181,6 +182,42 @@ const filteredRestaurantLogs = computed(() => {
     return true
   })
 })
+
+function logStatusMeta(entry: any) {
+  const res = entry.meta?.result
+  if (res === 'error')
+    return { text: '失败', cls: 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300' }
+  if (res === 'skip')
+    return { text: '未派出', cls: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300' }
+  return { text: '完成', cls: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' }
+}
+
+function logCategoryMeta(entry: any) {
+  const evt = String(entry.meta?.event || '')
+  const msg = String(entry.msg || '')
+  if (['restaurant_task', 'restaurant_growth_fund', 'restaurant_daily_share', 'restaurant_claim_wage', 'restaurant_claim_employment_reward'].includes(evt) || msg.includes('领取'))
+    return { text: '奖励领取', cls: 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300' }
+  if (['restaurant_study_dispatch', 'restaurant_study_recall', 'restaurant_pay_tuition', 'restaurant_evict_learner', 'restaurant_hire_staff', 'restaurant_trust_check_decide', 'restaurant_trust_check_start'].includes(evt))
+    return { text: '员工偷师', cls: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300' }
+  if (evt.startsWith('restaurant_friend_') || evt === 'restaurant_expose_learner')
+    return { text: '好友互动', cls: 'bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300' }
+  if (['restaurant_process_orders', 'restaurant_place_orders', 'restaurant_restock', 'restaurant_research', 'restaurant_reveal_recipe', 'restaurant_replace_dish', 'restaurant_trial_recipe'].includes(evt))
+    return { text: '经营菜品', cls: 'bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300' }
+  return { text: '系统', cls: 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300' }
+}
+
+function splitLogDetail(msg: string) {
+  const raw = String(msg || '')
+  const idx = raw.indexOf('，原因：')
+  if (idx !== -1) {
+    return { main: raw.slice(0, idx), reason: raw.slice(idx + 4) }
+  }
+  const idx2 = raw.indexOf('（原因：')
+  if (idx2 !== -1) {
+    return { main: raw.slice(0, idx2), reason: raw.slice(idx2 + 4).replace(/）$/, '') }
+  }
+  return { main: raw, reason: '' }
+}
 
 async function refreshLogs() {
   if (!currentAccountId.value || logsLoading.value)
@@ -459,18 +496,20 @@ onMounted(() => {
 
         <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(280px,1fr)]">
           <div class="min-w-0">
-            <div class="ui-card-elevated rounded-lg p-3 sm:p-4">
+            <div class="ui-card-elevated rounded-xl p-3 sm:p-4">
               <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <h3 class="flex items-center gap-2 text-lg font-medium">
-                  <div class="i-carbon-document" />
+                <h3 class="flex items-center gap-2 text-base font-semibold text-gray-900 dark:text-gray-100">
+                  <div class="i-carbon-document text-gray-500" />
                   <span>餐厅日志</span>
-                  <span class="text-xs text-gray-400 font-normal">{{ filteredRestaurantLogs.length }} / {{ restaurantLogs.length }} 条</span>
+                  <span class="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-500 font-normal dark:bg-gray-800 dark:text-gray-400">
+                    {{ filteredRestaurantLogs.length }} / {{ restaurantLogs.length }} 条
+                  </span>
                 </h3>
                 <div class="flex flex-wrap items-center gap-2">
                   <BaseInput
                     v-model="logKeyword"
-                    placeholder="筛选日志关键词"
-                    class="w-36 sm:w-44"
+                    placeholder="搜索日志或错误码..."
+                    class="w-44 sm:w-56"
                   />
                   <BaseButton variant="secondary" size="sm" :loading="logsLoading" :disabled="logsLoading" @click="refreshLogs">
                     <div class="i-carbon-renew mr-1" />
@@ -478,44 +517,74 @@ onMounted(() => {
                   </BaseButton>
                 </div>
               </div>
-              <div class="mb-2.5 flex flex-wrap items-center gap-1.5">
+              <div class="mb-3 inline-flex flex-wrap items-center gap-1 rounded-lg bg-gray-100 p-1 dark:bg-gray-800/80">
                 <button
                   v-for="opt in logFilterOptions"
                   :key="opt.id"
                   type="button"
-                  class="rounded-full px-2.5 py-1 text-xs transition"
-                  :class="logCategory === opt.id ? 'bg-primary-500 text-white font-medium' : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700/70 dark:text-gray-300 dark:hover:bg-gray-700'"
+                  class="rounded-md px-2.5 py-1 text-xs transition"
+                  :class="logCategory === opt.id ? 'bg-gray-900 text-white font-medium shadow-sm dark:bg-white dark:text-gray-900' : 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white'"
                   @click="logCategory = opt.id"
                 >
                   {{ opt.label }}
                 </button>
               </div>
-              <div class="ui-subtle-panel relative max-h-[360px] min-h-[180px] overflow-x-hidden overflow-y-auto rounded-lg p-1.5 text-sm sm:p-2">
-                <div v-if="!filteredRestaurantLogs.length" class="py-8 text-center">
-                  <div class="i-carbon-document-blank mx-auto mb-3 text-3xl text-gray-300" />
-                  <div class="text-sm text-gray-500 dark:text-gray-400">
-                    {{ restaurantLogs.length ? '当前筛选条件下暂无匹配日志' : '暂无餐厅日志' }}
-                  </div>
-                  <div class="mt-1 text-xs text-gray-400">
-                    {{ restaurantLogs.length ? '尝试切换分类或清空关键词筛选。' : '开启餐厅自动化或执行操作后，会在这里追加记录。' }}
-                  </div>
+              <div class="overflow-hidden border border-gray-200 rounded-xl bg-white dark:border-gray-800 dark:bg-gray-900/60">
+                <div class="hidden border-b border-gray-200 bg-gray-50/80 px-4 py-2 text-xs text-gray-500 font-medium sm:grid sm:grid-cols-[118px_68px_82px_minmax(0,1fr)] sm:gap-3 dark:border-gray-800 dark:bg-gray-800/50 dark:text-gray-400">
+                  <span>时间</span>
+                  <span>状态</span>
+                  <span>分类</span>
+                  <span>日志详情</span>
                 </div>
-                <div
-                  v-for="entry in filteredRestaurantLogs"
-                  :key="entry.id"
-                  class="grid grid-cols-1 mb-0.5 gap-x-2 gap-y-1 border border-transparent rounded-md px-2.5 py-1.5 transition-colors sm:grid-cols-[auto_1fr] sm:gap-y-0 hover:bg-gray-50 dark:hover:bg-gray-800/50"
-                >
-                  <span class="select-none whitespace-nowrap pt-0.5 text-xs text-gray-400 font-mono">{{ formatDateTime(entry.ts || 0) }}</span>
-                  <div class="min-w-0 flex flex-wrap items-start gap-1">
-                    <span
-                      class="shrink-0 rounded px-1.5 py-0.5 text-xs font-bold"
-                      :class="entry.meta?.result === 'error' ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'"
-                    >
-                      {{ entry.meta?.result === 'error' ? '失败' : '完成' }}
+                <div class="max-h-[380px] min-h-[180px] divide-y divide-gray-100 overflow-y-auto dark:divide-gray-800/80">
+                  <div v-if="!filteredRestaurantLogs.length" class="py-10 text-center">
+                    <div class="i-carbon-document-blank mx-auto mb-3 text-3xl text-gray-300" />
+                    <div class="text-sm text-gray-500 dark:text-gray-400">
+                      {{ restaurantLogs.length ? '当前筛选条件下暂无匹配日志' : '暂无餐厅日志' }}
+                    </div>
+                    <div class="mt-1 text-xs text-gray-400">
+                      {{ restaurantLogs.length ? '尝试切换分类或清空关键词筛选。' : '开启餐厅自动化或执行操作后，会在这里追加记录。' }}
+                    </div>
+                  </div>
+                  <div
+                    v-for="entry in filteredRestaurantLogs"
+                    :key="entry.id"
+                    class="grid grid-cols-1 gap-2 px-4 py-2.5 text-xs transition-colors sm:grid-cols-[118px_68px_82px_minmax(0,1fr)] sm:items-start sm:gap-3 hover:bg-gray-50/70 dark:hover:bg-gray-800/40"
+                  >
+                    <span class="select-none whitespace-nowrap pt-0.5 text-gray-400 font-mono">
+                      {{ formatDateTime(entry.ts || 0) }}
                     </span>
-                    <span class="min-w-0 break-words leading-5" :class="entry.meta?.result === 'error' ? 'text-red-600 dark:text-red-400' : 'text-gray-700 dark:text-gray-300'">
-                      {{ entry.msg }}
-                    </span>
+                    <div>
+                      <span
+                        class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
+                        :class="logStatusMeta(entry).cls"
+                      >
+                        {{ logStatusMeta(entry).text }}
+                      </span>
+                    </div>
+                    <div>
+                      <span
+                        class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
+                        :class="logCategoryMeta(entry).cls"
+                      >
+                        {{ logCategoryMeta(entry).text }}
+                      </span>
+                    </div>
+                    <div class="min-w-0 space-y-1.5">
+                      <div
+                        class="break-words leading-5 font-medium"
+                        :class="entry.meta?.result === 'error' ? 'text-rose-600 dark:text-rose-400' : 'text-gray-800 dark:text-gray-200'"
+                      >
+                        {{ splitLogDetail(entry.msg).main }}
+                      </div>
+                      <div
+                        v-if="splitLogDetail(entry.msg).reason"
+                        class="inline-flex max-w-full items-center gap-1.5 border border-gray-200 rounded-md bg-gray-50 px-2.5 py-1 text-[11px] text-gray-500 font-mono dark:border-gray-700 dark:bg-gray-800/70 dark:text-gray-400"
+                      >
+                        <div class="i-carbon-tag shrink-0 text-gray-400" />
+                        <span class="break-all">{{ splitLogDetail(entry.msg).reason }}</span>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -680,12 +749,12 @@ onMounted(() => {
             :key="`${slot.kind}-${slot.slotId}`"
             class="border border-gray-200 rounded-lg p-3 space-y-2 dark:border-gray-700"
           >
-            <div class="flex items-center justify-between text-xs">
-              <span class="font-medium text-gray-800 dark:text-gray-200">
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <span class="shrink-0 font-medium text-gray-800 dark:text-gray-200">
                 {{ slot.kind === 'main' ? '主菜槽' : '副菜槽' }} #{{ slot.slotId }}
               </span>
-              <span class="text-gray-500 dark:text-gray-400">
-                {{ slot.dishId > 0 ? `菜品 ${slot.dishId}` : '空槽' }}
+              <span class="truncate text-gray-600 font-medium dark:text-gray-300">
+                {{ slot.dishId > 0 ? `${slot.dishName || `菜品 #${slot.dishId}`} · ${slot.kind === 'main' ? '主菜' : '配菜'}` : '空槽' }}
               </span>
             </div>
             <div class="flex items-center justify-between text-xs text-gray-600 dark:text-gray-300">

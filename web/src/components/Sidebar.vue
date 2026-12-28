@@ -160,7 +160,7 @@ const navItems = computed(() => {
     .filter(item => !item.scenes || item.scenes.includes(scene.value))
     .map(item => ({
       path: item.path ? `/${item.path}` : '/',
-      label: item.label,
+      label: item.name === 'illustrated' && scene.value === 'restaurant' ? '菜谱' : item.label,
       icon: item.icon,
       group: item.group as MenuGroup | undefined,
     }))

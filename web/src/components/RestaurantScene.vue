@@ -202,8 +202,8 @@ function formatRemain(ms: number) {
 
             <div v-if="ordersByPlace.get(seatId)" class="mt-2 space-y-0.5 text-[11px] text-gray-600 dark:text-gray-300">
               <div>订单 #{{ ordersByPlace.get(seatId).orderId }}</div>
-              <div class="text-gray-400">
-                主菜 #{{ ordersByPlace.get(seatId).mainDishId || '-' }} · 副菜 #{{ ordersByPlace.get(seatId).sideDishId || '-' }}
+              <div class="truncate text-gray-500 dark:text-gray-400">
+                主菜: {{ ordersByPlace.get(seatId).mainDishName || (ordersByPlace.get(seatId).mainDishId ? `#${ordersByPlace.get(seatId).mainDishId}` : '-') }} · 配菜: {{ ordersByPlace.get(seatId).sideDishName || (ordersByPlace.get(seatId).sideDishId ? `#${ordersByPlace.get(seatId).sideDishId}` : '-') }}
               </div>
             </div>
             <div v-else class="mt-2 flex items-center justify-between">

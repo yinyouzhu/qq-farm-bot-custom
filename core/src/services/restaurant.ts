@@ -8,6 +8,7 @@ const { log, toNum, toLong } = require('../utils/utils');
 const { runExclusiveAutomationTask } = require('./automation-lock');
 const { runWithSendContext } = require('./ranch/context');
 const { recordRestaurantOperation } = require('./operation-ledger');
+const { getAllFriends } = require('./friend/api');
 
 const GLOBAL_SCENE_RESTAURANT = 3;
 const RESTAURANT_DAY_SHARE_ID = 204;
@@ -361,13 +362,18 @@ function normalizeRestaurantSnapshot(
     const profile = restaurant?.profile || {};
     const mainSlots = (Array.isArray(restaurant?.dish_slots?.main_slot) ? restaurant.dish_slots.main_slot : []).map((s: any) => mapSlotDto(s, 'main'));
     const sideSlots = (Array.isArray(restaurant?.dish_slots?.side_slot) ? restaurant.dish_slots.side_slot : []).map((s: any) => mapSlotDto(s, 'side'));
+    const staticCfg = loadRestaurantStaticConfigs();
     const openOrders = (Array.isArray(restaurant?.open_orders) ? restaurant.open_orders : []).map((o: any) => {
         const checkoutAtMs = toNum(o?.checkout_at_ms);
+        const mainDishId = toNum(o?.main_dish_id);
+        const sideDishId = toNum(o?.side_dish_id);
         return {
             orderId: toNum(o?.order_id),
             placeId: toNum(o?.place_id),
-            mainDishId: toNum(o?.main_dish_id),
-            sideDishId: toNum(o?.side_dish_id),
+            mainDishId,
+            mainDishName: mainDishId > 0 ? String(staticCfg.dishesById.get(mainDishId)?.name || '') : '',
+            sideDishId,
+            sideDishName: sideDishId > 0 ? String(staticCfg.dishesById.get(sideDishId)?.name || '') : '',
             createdAtMs: toNum(o?.created_at_ms),
             checkoutAtMs,
             ready: checkoutAtMs > 0 && checkoutAtMs <= nowMs,
@@ -454,11 +460,15 @@ function normalizeRestaurantSnapshot(
         const recallReadyAt = toNum(r?.recall_ready_at);
         const completed = endReason > 0 || (planSec > 0 && (learnedSec >= planSec || (startAt > 0 && nowSec >= startAt + planSec)));
         const canRecall = completed || (recallReadyAt > 0 && nowSec >= recallReadyAt);
+        const dishId = toNum(r?.dish_id);
+        const dishCfg = dishId > 0 ? staticCfg.dishesById.get(dishId) : null;
         return {
             dispatchId: toNum(r?.dispatch_id),
             state: toNum(r?.state),
             hostGid: toNum(r?.host_gid),
-            dishId: toNum(r?.dish_id),
+            dishId,
+            dishName: dishCfg ? String(dishCfg.name || '') : '',
+            dishType: dishCfg ? String(dishCfg.dish_type || '') : '',
             startAt,
             learnedSec,
             planStudySec: planSec,
@@ -603,6 +613,15 @@ function normalizeRestaurantSnapshot(
                 ...progressMap.keys(),
                 ...staticCfg.dishesById.keys(),
             ]);
+            const restLevel = Math.max(1, toNum(profile?.level) || 1);
+            const equippedDishIds = new Set<number>([
+                ...mainSlots.map((s: any) => s.dishId),
+                ...sideSlots.map((s: any) => s.dishId),
+            ].filter((id: number) => id > 0));
+            const parseCondLevel = (condRaw: any) => {
+                const m = String(condRaw || '').match(/(\d+)/);
+                return m ? toNum(m[1]) : 0;
+            };
             const recipes = [...mergedIds].sort((a, b) => a - b).map((dishId) => {
                 const r = progressMap.get(dishId);
                 const cfg = staticCfg.dishesById.get(dishId);
@@ -614,11 +633,21 @@ function normalizeRestaurantSnapshot(
                         id,
                         name: String(staticCfg.ingredientsById.get(id)?.name || `原料#${id}`),
                     }));
+                const cuisineId = toNum(cfg?.cuisine_id);
+                let recipeState = r ? toNum(r?.recipe_state) : 3;
+                if (equippedDishIds.has(dishId)) {
+                    recipeState = 2;
+                } else if (!r && cuisineId === 0) {
+                    const needLv = parseCondLevel(cfg?.cond);
+                    if (needLv <= 0 || restLevel >= needLv) {
+                        recipeState = 2;
+                    }
+                }
                 return {
                     dishId,
                     name: String(cfg?.name || `菜品#${dishId}`),
                     dishType: String(cfg?.dish_type || ''),
-                    cuisineId: toNum(cfg?.cuisine_id),
+                    cuisineId,
                     cond: String(cfg?.cond || ''),
                     sellPrice: parseCost(cfg?.sell_price),
                     researchCost: parseCost(cfg?.research_cost),
@@ -629,7 +658,7 @@ function normalizeRestaurantSnapshot(
                     description: String(cfg?.description || ''),
                     ingredientCount: toNum(cfg?.ingredient_count),
                     candidateIngredients: candidates,
-                    recipeState: r ? toNum(r?.recipe_state) : 3,
+                    recipeState,
                     proficiency: toNum(r?.proficiency),
                     learnSource: toNum(r?.learn_source),
                     canReveal: r?.trial_progress?.can_reveal === true,
@@ -1006,6 +1035,7 @@ async function executeDispatchStudiesToFriends(
     diagnostics?: {
         checkedFriends: number;
         notCreatedFriends: number;
+        recentStudiedFriends: number;
         visitedRestaurants: number;
         candidateCount: number;
         learnableCount: number;
@@ -1015,6 +1045,15 @@ async function executeDispatchStudiesToFriends(
     const gidSet = new Set<number>(
         (getKnownFriendGids() || []).map((g: any) => toNum(g)).filter((g: number) => g > 0 && g !== selfGid),
     );
+    try {
+        const allRes = await getAllFriends(false, 'normal');
+        for (const f of (Array.isArray(allRes?.game_friends) ? allRes.game_friends : [])) {
+            const gid = toNum(f?.gid);
+            if (gid > 0 && gid !== selfGid) gidSet.add(gid);
+        }
+    } catch {
+        // Ignore getAllFriends failure.
+    }
     if (types.GetGameFriendsRequest && types.GetGameFriendsReply) {
         try {
             const freq = types.GetGameFriendsRequest.encode(types.GetGameFriendsRequest.create({})).finish();
@@ -1031,7 +1070,7 @@ async function executeDispatchStudiesToFriends(
     if (types.GetAllFriendsRequest && types.GetAllFriendsReply) {
         try {
             const freq = types.GetAllFriendsRequest.encode(types.GetAllFriendsRequest.create({ global_scene_id: GLOBAL_SCENE_RESTAURANT })).finish();
-            const { body: fbody } = await network.sendMsgAsync('gamepb.friendpb.FriendService', 'GetAllFriends', freq);
+            const { body: fbody } = await network.sendMsgAsync('gamepb.friendpb.FriendService', 'GetAll', freq);
             const freply = types.GetAllFriendsReply.decode(fbody);
             for (const f of (Array.isArray(freply?.game_friends) ? freply.game_friends : [])) {
                 const gid = toNum(f?.gid);
@@ -1050,7 +1089,6 @@ async function executeDispatchStudiesToFriends(
         if (diagnostics) diagnostics.checkedFriends += 1;
         try {
             const list = await inFriendRestaurant(hostGid, 0, async () => {
-                if (diagnostics) diagnostics.visitedRestaurants += 1;
                 const reply = await rpc(
                     'gamepb.restaurantpb.RestaurantStudyService',
                     'GetStudyCandidates',
@@ -1058,6 +1096,7 @@ async function executeDispatchStudiesToFriends(
                     'RestaurantGetStudyCandidatesReply',
                     { host_gid: toLong(hostGid), host_type: 0 },
                 );
+                if (diagnostics) diagnostics.visitedRestaurants += 1;
                 const candidates = Array.isArray(reply?.candidates) ? reply.candidates : [];
                 if (diagnostics) diagnostics.candidateCount += candidates.length;
                 return candidates
@@ -1079,6 +1118,8 @@ async function executeDispatchStudiesToFriends(
             const msg = String(err?.message || '');
             if (/1054003|未创建|RestaurantNotCreated/i.test(msg)) {
                 if (diagnostics) diagnostics.notCreatedFriends += 1;
+            } else if (/1054108|上次已在该好友处偷师/i.test(msg)) {
+                if (diagnostics) diagnostics.recentStudiedFriends += 1;
             } else if (diagnostics && msg) {
                 diagnostics.lastError = msg;
             }
@@ -1983,14 +2024,14 @@ async function operate(action: string, input: any = {}): Promise<any> {
                         .filter((r: any) => toNum(r?.end_reason) === 0 && toNum(r?.host_gid) > 0)
                         .map((r: any) => toNum(r.host_gid)),
                 );
-                const diag = { checkedFriends: 0, notCreatedFriends: 0, visitedRestaurants: 0, candidateCount: 0, learnableCount: 0, lastError: '' };
+                const diag = { checkedFriends: 0, notCreatedFriends: 0, recentStudiedFriends: 0, visitedRestaurants: 0, candidateCount: 0, learnableCount: 0, lastError: '' };
                 const list = await executeDispatchStudiesToFriends(toNum(userState.gid), 1, activeHostGids, diag);
                 const dispatched = list[0] || null;
                 if (dispatched) {
                     log('餐厅', `派遣前往好友 ${dispatched.hostGid} 餐厅偷师菜品 #${dispatched.dishId}`, { module: 'restaurant', event: 'restaurant_study_dispatch', result: 'ok', ...dispatched });
                     return { ok: true, ...dispatched, message: `已派往好友 ${dispatched.hostGid} 偷师菜品 #${dispatched.dishId}` };
                 }
-                const summary = `扫描 ${diag.checkedFriends} 位好友（已开餐厅 ${diag.visitedRestaurants}，未开 ${diag.notCreatedFriends}，候选 ${diag.candidateCount}，可学 ${diag.learnableCount}）${diag.lastError ? `，原因：${diag.lastError}` : ''}`;
+                const summary = `扫描 ${diag.checkedFriends} 位好友（可查餐厅 ${diag.visitedRestaurants}，未开 ${diag.notCreatedFriends}，刚偷过 ${diag.recentStudiedFriends}，候选 ${diag.candidateCount}，可学 ${diag.learnableCount}）${diag.lastError ? `，原因：${diag.lastError}` : ''}`;
                 log('餐厅', `暂未派出偷师：${summary}`, { module: 'restaurant', event: 'restaurant_study_dispatch', result: 'skip', ...diag });
                 return { ok: true, message: `暂未派出偷师：${summary}` };
             }
@@ -2768,10 +2809,10 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                             .filter((r: any) => toNum(r?.end_reason) === 0 && toNum(r?.host_gid) > 0)
                             .map((r: any) => toNum(r.host_gid)),
                     );
-                    const diag = { checkedFriends: 0, notCreatedFriends: 0, visitedRestaurants: 0, candidateCount: 0, learnableCount: 0, lastError: '' };
+                    const diag = { checkedFriends: 0, notCreatedFriends: 0, recentStudiedFriends: 0, visitedRestaurants: 0, candidateCount: 0, learnableCount: 0, lastError: '' };
                     const dispatchedList = await executeDispatchStudiesToFriends(toNum(userState.gid), Math.max(1, 4 - remainingStudyRecords), activeHostGids, diag);
                     if (dispatchedList.length === 0) {
-                        const summary = `扫描 ${diag.checkedFriends} 位好友（已开餐厅 ${diag.visitedRestaurants}，未开 ${diag.notCreatedFriends}，候选 ${diag.candidateCount}，可学 ${diag.learnableCount}）${diag.lastError ? `，原因：${diag.lastError}` : ''}`;
+                        const summary = `扫描 ${diag.checkedFriends} 位好友（可查餐厅 ${diag.visitedRestaurants}，未开 ${diag.notCreatedFriends}，刚偷过 ${diag.recentStudiedFriends}，候选 ${diag.candidateCount}，可学 ${diag.learnableCount}）${diag.lastError ? `，原因：${diag.lastError}` : ''}`;
                         log('餐厅', `自动偷师未派出：${summary}`, { module: 'restaurant', event: 'restaurant_study_dispatch', result: 'skip', ...diag });
                     }
                     const staticCfg = loadRestaurantStaticConfigs();
