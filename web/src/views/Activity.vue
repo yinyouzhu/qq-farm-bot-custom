@@ -15,6 +15,7 @@ import StarRecordPanel from '@/components/activity/StarRecordPanel.vue'
 import WishShareActivityPanel from '@/components/activity/WishShareActivityPanel.vue'
 import RanchActivitiesPanel from '@/components/ranch/RanchActivitiesPanel.vue'
 import RanchSceneHost from '@/components/ranch/RanchSceneHost.vue'
+import RestaurantActivitiesPanel from '@/components/restaurant/RestaurantActivitiesPanel.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { CHARITY_FLOWER_ACTIVITY_WINDOW, isWithinActivityWindowMs, PET_DIARY_ACTIVITY_WINDOW, RAIN_POEM_ACTIVITY_WINDOW, SHARE_REWARD_ACTIVITY_WINDOW, WISH_SIGN_ACTIVITY_WINDOW } from '@/constants/activity-windows'
 import { toActivityReward } from '@/utils/activity-center'
@@ -350,8 +351,8 @@ function formatActivityDateTime(timestampMs: number) {
 }
 
 async function loadActivityDirectory() {
-  // 牧场场景只读牧场快照，这份农场活动目录没有消费方，切回农场时再拉。
-  if (scene.value === 'ranch')
+  // 牧场和餐厅场景只读各自活动，这份农场活动目录没有消费方，切回农场时再拉。
+  if (scene.value === 'ranch' || scene.value === 'restaurant')
     return
   if (!currentAccountId.value) {
     activityDirectoryWindows.value = []
@@ -518,6 +519,8 @@ onUnmounted(() => {
       <RanchActivitiesPanel :state="state" @request="onRequest" />
     </template>
   </RanchSceneHost>
+
+  <RestaurantActivitiesPanel v-else-if="scene === 'restaurant'" />
 
   <section v-else class="space-y-4">
     <header v-if="SHOW_STAR_ACTIVITY" class="relative min-h-40 overflow-hidden rounded-lg bg-[#071b43] shadow-sm">

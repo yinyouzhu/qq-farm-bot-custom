@@ -43,6 +43,8 @@ const slotTabs = computed(() => {
   const slots = [...new Set(goods.value.map(g => g.slotType))].sort((a, b) => a - b)
   const has7 = slots.includes(7)
   const labelFor = (s: number) => {
+    if (s === 8) return '特惠商城'
+    if (s === 9) return '礼包商城'
     if (s === 6) return '礼包商城'
     if (s === 7) return '特惠商城'
     if (s === 5) return has7 ? '特惠商城 #5' : '特惠商城'

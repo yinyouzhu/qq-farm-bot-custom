@@ -1981,6 +1981,240 @@ function bodyOrEmpty(body: any) {
     return body || Buffer.alloc(0);
 }
 
+const RESTAURANT_ACTIVITY_TYPES = new Set([222, 301, 311, 312]);
+
+function isRestaurantActivityNode(node: any): boolean {
+    const actType = toNum(node?.activity?.type);
+    const title = String(node?.activity?.name || '');
+    if (RESTAURANT_ACTIVITY_TYPES.has(actType)) return true;
+    if (node?.newbie_open || node?.growth_fund) return true;
+    if (/餐厅|开业大吉|爆单计划|新手红包/.test(title)) return true;
+    return false;
+}
+
+function normalizeActivityItems(rawItems: any[], staticCfg: ReturnType<typeof loadRestaurantStaticConfigs>) {
+    return (Array.isArray(rawItems) ? rawItems : []).map((it: any) => {
+        const iid = toNum(it?.id);
+        return {
+            id: iid,
+            name: String(staticCfg.items.get(iid)?.name || `物品#${iid}`),
+            count: toNum(it?.count),
+        };
+    }).filter((it: any) => it.id > 0 && it.count > 0);
+}
+
+function collectNodeTree(node: any, out: any[] = []): any[] {
+    if (!node) return out;
+    out.push(node);
+    for (const c of (Array.isArray(node.children) ? node.children : [])) {
+        collectNodeTree(c, out);
+    }
+    return out;
+}
+
+async function fetchRestaurantActivities(): Promise<any[]> {
+    if (!types.ActivityListRequest || !types.ActivityListReply) return [];
+    const staticCfg = loadRestaurantStaticConfigs();
+    const byId = new Map<number, any>();
+    for (const sceneId of [1, GLOBAL_SCENE_RESTAURANT]) {
+        try {
+            const reqBody = types.ActivityListRequest.encode(
+                types.ActivityListRequest.create({ game_scene_id: sceneId }),
+            ).finish();
+            const { body: replyBody } = await network.sendMsgAsync('gamepb.activitypb.ActivityService', 'List', reqBody);
+            const listReply = types.ActivityListReply.decode(replyBody);
+            const dailyReply = types.DailySigninActivityListReply ? types.DailySigninActivityListReply.decode(replyBody) : null;
+            const activities = Array.isArray(listReply?.activities) ? listReply.activities : [];
+            const dailyActivities = Array.isArray(dailyReply?.activities) ? dailyReply.activities : [];
+            for (let i = 0; i < activities.length; i += 1) {
+                const node = activities[i];
+                const actId = toNum(node?.activity?.id ?? node?.activity?.activity_id);
+                if (actId <= 0 || byId.has(actId)) continue;
+                if (!isRestaurantActivityNode(node)) continue;
+                const dailyNode = dailyActivities[i];
+                byId.set(actId, { node, dailyNode });
+            }
+        } catch {
+            // Ignore single scene list failure.
+        }
+    }
+
+    const nowMs = Date.now();
+    return Array.from(byId.entries()).map(([actId, pair]) => {
+        const { node, dailyNode } = pair;
+        const act = node?.activity || {};
+        const startTimeSec = toNum(act?.start_time);
+        const endTimeSec = toNum(act?.end_time);
+        const startTimeMs = startTimeSec > 0 ? startTimeSec * 1000 : 0;
+        const endTimeMs = endTimeSec > 0 ? endTimeSec * 1000 : 0;
+        const status = startTimeMs > 0 && nowMs < startTimeMs
+            ? 'upcoming'
+            : (endTimeMs > 0 && nowMs > endTimeMs ? 'ended' : 'active');
+        const allNodes = collectNodeTree(node);
+
+        const newbieOpen = node?.newbie_open
+            ? {
+                participateEndAtMs: toNum(node.newbie_open.participate_end_at) * 1000,
+                privilegeExpireAtMs: toNum(node.newbie_open.privilege_expire_at) * 1000,
+                monthCardGranted: Boolean(node.newbie_open.month_card_granted),
+                signinDays: (Array.isArray(node.newbie_open.signin_days) ? node.newbie_open.signin_days : []).map((d: any) => ({
+                    day: toNum(d?.day),
+                    state: toNum(d?.state), // 1=locked, 2=claimable, 3=claimed
+                    rewards: normalizeActivityItems(d?.rewards, staticCfg),
+                })),
+            }
+            : null;
+
+        const growthFund = node?.growth_fund
+            ? normalizeGrowthFund({ activity: act, data: node })
+            : null;
+
+        const tasks: any[] = [];
+        const taskTiers: any[] = [];
+        const inviteFriendTiers: any[] = [];
+        const globalCountTiers: any[] = [];
+        let globalCountTotal = 0;
+        let inviteGift: any = null;
+
+        for (const sub of allNodes) {
+            const subActId = toNum(sub?.activity?.id ?? sub?.activity?.activity_id) || actId;
+            if (sub?.task) {
+                for (const t of (Array.isArray(sub.task.tasks) ? sub.task.tasks : [])) {
+                    const taskId = toNum(t?.task_id);
+                    if (taskId <= 0) continue;
+                    const progress = toNum(t?.progress);
+                    const target = toNum(t?.target);
+                    const claimed = Boolean(t?.claimed);
+                    const claimable = !claimed && target > 0 && progress >= target;
+                    tasks.push({
+                        activityId: subActId,
+                        taskId,
+                        desc: String(t?.desc || `任务 #${taskId}`),
+                        progress,
+                        target,
+                        claimed,
+                        claimable,
+                        rewards: normalizeActivityItems(t?.rewards, staticCfg),
+                    });
+                }
+                for (const tier of (Array.isArray(sub.task.tiers) ? sub.task.tiers : [])) {
+                    const tierId = toNum(tier?.tier_id);
+                    if (tierId <= 0) continue;
+                    const st = toNum(tier?.status);
+                    taskTiers.push({
+                        activityId: subActId,
+                        tierId,
+                        threshold: toNum(tier?.threshold),
+                        status: st,
+                        claimable: st === 1,
+                        claimed: st === 2,
+                        rewards: normalizeActivityItems(tier?.reward, staticCfg),
+                    });
+                }
+            }
+            if (sub?.invite_friend) {
+                for (const tier of (Array.isArray(sub.invite_friend.tiers) ? sub.invite_friend.tiers : [])) {
+                    const tierId = toNum(tier?.tier_id);
+                    if (tierId <= 0) continue;
+                    const st = toNum(tier?.status);
+                    inviteFriendTiers.push({
+                        activityId: subActId,
+                        tierId,
+                        threshold: toNum(tier?.threshold),
+                        status: st,
+                        claimable: st === 1,
+                        claimed: st === 2,
+                        rewards: normalizeActivityItems(tier?.reward, staticCfg),
+                    });
+                }
+            }
+            if (sub?.global_count) {
+                globalCountTotal = Math.max(globalCountTotal, toNum(sub.global_count.total));
+                for (const tier of (Array.isArray(sub.global_count.tiers) ? sub.global_count.tiers : [])) {
+                    const tierId = toNum(tier?.tier_id);
+                    if (tierId <= 0) continue;
+                    const st = toNum(tier?.status);
+                    globalCountTiers.push({
+                        activityId: subActId,
+                        tierId,
+                        needTotal: toNum(tier?.need_total),
+                        status: st,
+                        claimable: st === 1,
+                        claimed: st === 2,
+                        rewards: normalizeActivityItems(tier?.reward, staticCfg),
+                    });
+                }
+            }
+            if (sub?.invite_gift && !inviteGift) {
+                const ig = sub.invite_gift;
+                const tiers = (Array.isArray(ig.tiers) ? ig.tiers : []).map((tier: any) => {
+                    const st = toNum(tier?.status);
+                    return {
+                        tierId: toNum(tier?.tier_id),
+                        requiredInvites: toNum(tier?.required_invites),
+                        progress: toNum(tier?.progress),
+                        status: st,
+                        claimable: st === 1,
+                        claimed: st === 2,
+                        rewards: normalizeActivityItems(tier?.reward, staticCfg),
+                    };
+                });
+                inviteGift = {
+                    activityId: subActId,
+                    tiers,
+                    claimableCount: tiers.filter((t: any) => t.claimable).length,
+                };
+            }
+        }
+
+        const dailySignin = dailyNode?.daily_signin
+            ? {
+                claimedToday: Boolean(dailyNode.daily_signin.claimed_today),
+                canClaim: dailyNode.daily_signin.claimed_today === false,
+            }
+            : null;
+
+        const claimableCount = (newbieOpen ? newbieOpen.signinDays.filter((d: any) => d.state === 2).length + (!newbieOpen.monthCardGranted ? 1 : 0) : 0)
+            + (growthFund ? growthFund.claimableCount : 0)
+            + tasks.filter(t => t.claimable).length
+            + taskTiers.filter(t => t.claimable).length
+            + inviteFriendTiers.filter(t => t.claimable).length
+            + globalCountTiers.filter(t => t.claimable).length
+            + (inviteGift ? inviteGift.claimableCount : 0)
+            + (dailySignin?.canClaim ? 1 : 0);
+
+        const kind = newbieOpen
+            ? 'newbie_open'
+            : (growthFund
+                ? 'growth_fund'
+                : (inviteGift
+                    ? 'invite_gift'
+                    : (inviteFriendTiers.length > 0
+                        ? 'invite_friend'
+                        : (globalCountTiers.length > 0 ? 'global_count' : 'task'))));
+
+        return {
+            activityId: actId,
+            type: toNum(act?.type),
+            kind,
+            title: String(act?.name || `餐厅活动 #${actId}`),
+            desc: String(act?.desc || ''),
+            startTimeMs,
+            endTimeMs,
+            status,
+            claimableCount,
+            newbieOpen,
+            growthFund,
+            tasks,
+            taskTiers,
+            inviteFriendTiers,
+            globalCount: globalCountTiers.length > 0 ? { total: globalCountTotal, tiers: globalCountTiers } : null,
+            inviteGift,
+            dailySignin,
+        };
+    }).sort((a, b) => b.startTimeMs - a.startTimeMs || a.activityId - b.activityId);
+}
+
 async function operate(action: string, input: any = {}): Promise<any> {
     if (!isUnlocked()) {
         throw new Error('餐厅尚未解锁，请先在游戏中开启餐厅');
@@ -2607,7 +2841,11 @@ async function operate(action: string, input: any = {}): Promise<any> {
                                 const shareId = toNum(g?.share?.share_id);
                                 const shareStatus = toNum(g?.share?.share_status);
                                 const discountText = String(g?.discount_text || '');
-                                const slotLabel = slotType === 6 ? '礼包商城' : ((slotType === 5 || slotType === 7) ? '特惠商城' : `分区 ${slotType}`);
+                                const slotLabel = slotType === 8
+                                    ? '特惠商城'
+                                    : (slotType === 9
+                                        ? '礼包商城'
+                                        : (slotType === 6 ? '礼包商城' : ((slotType === 5 || slotType === 7) ? '特惠商城' : `分区 ${slotType}`)));
                                 const rewards = (Array.isArray(g?.reward_items) ? g.reward_items : []).map((it: any) => {
                                     const iid = toNum(it?.id);
                                     return {
@@ -2779,6 +3017,94 @@ async function operate(action: string, input: any = {}): Promise<any> {
                     rewards: normalizedRewards,
                     message: `已使用 ${itemName} ×${targetCount}${rewardText ? `，获得 ${rewardText}` : ''}`,
                 };
+            }
+            case 'getActivities': {
+                const activities = await fetchRestaurantActivities();
+                return { ok: true, activities };
+            }
+            case 'operateActivity': {
+                const op = String(input?.op || '');
+                const actId = toNum(input?.activityId);
+                if (!op) throw new Error('缺少操作类型 op');
+                if (op === 'claimGrowthFund') {
+                    const res = await executeClaimGrowthFund();
+                    return { ok: true, ...res, message: res.claimedCount > 0 ? `已领取 ${res.title} ${res.claimedCount} 项奖励` : '暂无可领取的爆单计划奖励' };
+                }
+                if (actId <= 0) throw new Error('缺少有效的 activityId');
+                const sendOp = async (reqTypeName: string, payload: Record<string, any>) => {
+                    const Req = types[reqTypeName];
+                    if (!Req) throw new Error(`协议类型 ${reqTypeName} 未加载`);
+                    const body = Req.encode(Req.create(payload)).finish();
+                    await network.sendMsgAsync('gamepb.activitypb.ActivityService', 'Operate', body);
+                };
+                if (op === 'newbieOpenSignin') {
+                    await sendOp('ActivityNewbieOpenSigninClaimRequest', {
+                        activity_id: actId, operate_type: 77, newbie_open_signin_claim: {},
+                    });
+                    log('餐厅', `领取开业大吉签到奖励`, { module: 'restaurant', event: 'restaurant_activity_claim', result: 'ok', activityId: actId, op });
+                    return { ok: true, message: '已领取开业大吉签到奖励' };
+                }
+                if (op === 'newbieOpenMonthCard') {
+                    await sendOp('ActivityNewbieOpenMonthCardGrantRequest', {
+                        activity_id: actId, operate_type: 78, newbie_open_month_card_grant: {},
+                    });
+                    log('餐厅', `领取开业大吉月卡特权`, { module: 'restaurant', event: 'restaurant_activity_claim', result: 'ok', activityId: actId, op });
+                    return { ok: true, message: '已领取开业大吉月卡特权' };
+                }
+                if (op === 'claimTask') {
+                    const taskId = toNum(input?.taskId);
+                    await sendOp('ActivityTaskClaimRequest', {
+                        activity_id: actId, operate_type: 82, task_claim: { task_id: taskId },
+                    });
+                    log('餐厅', `领取餐厅活动任务 #${taskId} 奖励`, { module: 'restaurant', event: 'restaurant_activity_claim', result: 'ok', activityId: actId, taskId });
+                    return { ok: true, message: '已领取任务奖励' };
+                }
+                if (op === 'claimTaskTier') {
+                    const tierId = toNum(input?.tierId);
+                    await sendOp('ActivityTaskTierClaimRequest', {
+                        activity_id: actId, operate_type: 83, task_tier_claim: { tier_id: tierId },
+                    });
+                    log('餐厅', `领取餐厅活动阶段 #${tierId} 奖励`, { module: 'restaurant', event: 'restaurant_activity_claim', result: 'ok', activityId: actId, tierId });
+                    return { ok: true, message: '已领取阶段奖励' };
+                }
+                if (op === 'claimInviteFriendTier') {
+                    const tierId = toNum(input?.tierId);
+                    await sendOp('ActivityInviteFriendTierClaimRequest', {
+                        activity_id: actId, operate_type: 84, invite_friend_tier_claim: { tier_id: tierId },
+                    });
+                    log('餐厅', `领取好友相聚档位 #${tierId} 奖励`, { module: 'restaurant', event: 'restaurant_activity_claim', result: 'ok', activityId: actId, tierId });
+                    return { ok: true, message: '已领取档位奖励' };
+                }
+                if (op === 'claimGlobalCountTier') {
+                    const tierId = toNum(input?.tierId);
+                    await sendOp('ActivityGlobalCountClaimTierRequest', {
+                        activity_id: actId, operate_type: 85, global_count_claim_tier: { tier_id: tierId },
+                    });
+                    log('餐厅', `领取全服累计档位 #${tierId} 奖励`, { module: 'restaurant', event: 'restaurant_activity_claim', result: 'ok', activityId: actId, tierId });
+                    return { ok: true, message: '已领取累计奖励' };
+                }
+                if (op === 'claimInviteGiftAll') {
+                    await sendOp('ActivityInviteGiftClaimAllRequest', {
+                        activity_id: actId, operate_type: 110, invite_gift_claim_all: {},
+                    });
+                    log('餐厅', `一键领取邀友/相聚奖励`, { module: 'restaurant', event: 'restaurant_activity_claim', result: 'ok', activityId: actId });
+                    return { ok: true, message: '已领取可领奖励' };
+                }
+                if (op === 'claimInviteGiftSelf') {
+                    await sendOp('ActivityInviteGiftClaimSelfRequest', {
+                        activity_id: actId, operate_type: 112, invite_gift_claim_self: {},
+                    });
+                    log('餐厅', `领取新手红包奖励`, { module: 'restaurant', event: 'restaurant_activity_claim', result: 'ok', activityId: actId });
+                    return { ok: true, message: '已领取新手红包奖励' };
+                }
+                if (op === 'claimDailySignin') {
+                    await sendOp('DailySigninOperateRequest', {
+                        activity_id: actId, operate_type: 4, daily_signin_claim: { reward_id: 1 },
+                    });
+                    log('餐厅', `领取餐厅每日签到奖励`, { module: 'restaurant', event: 'restaurant_activity_claim', result: 'ok', activityId: actId });
+                    return { ok: true, message: '已领取签到奖励' };
+                }
+                throw new Error(`未知活动操作: ${op}`);
             }
             default:
                 throw new Error(`未知的餐厅操作: ${action}`);

@@ -9,7 +9,7 @@ import { useStatusStore } from '@/stores/status'
 import { normalizeRuntimeLog } from '@/utils/runtime-log'
 
 const props = withDefaults(defineProps<{
-  section?: 'all' | 'overview' | 'staff' | 'decor' | 'tasks'
+  section?: 'all' | 'overview' | 'staff' | 'decor'
 }>(), {
   section: 'all',
 })
@@ -622,84 +622,6 @@ onMounted(() => {
           </div>
         </div>
       </template>
-
-      <div v-if="props.section === 'tasks'" class="flex flex-wrap gap-2 border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4">
-        <BaseButton size="sm" :loading="actionBusy === 'restock'" :disabled="!!actionBusy" @click="runAction('restock')">
-          一键补菜
-        </BaseButton>
-        <BaseButton size="sm" variant="secondary" :loading="actionBusy === 'processOrders'" :disabled="!!actionBusy" @click="runAction('processOrders')">
-          结算到期订单
-        </BaseButton>
-        <BaseButton size="sm" variant="secondary" :loading="actionBusy === 'cleanTrash'" :disabled="!!actionBusy" @click="runAction('cleanTrash')">
-          清理垃圾
-        </BaseButton>
-        <BaseButton size="sm" variant="secondary" :loading="actionBusy === 'claimWage'" :disabled="!!actionBusy" @click="runAction('claimWage')">
-          领取工资
-        </BaseButton>
-        <BaseButton
-          size="sm"
-          variant="secondary"
-          :loading="actionBusy === 'dailyShare'"
-          :disabled="!!actionBusy || snapshot.dailyShare?.claimed === true"
-          @click="runAction('dailyShare')"
-        >
-          {{ snapshot.dailyShare?.claimed ? '每日分享已领' : '领取每日分享' }}
-        </BaseButton>
-        <BaseButton
-          size="sm"
-          variant="secondary"
-          :loading="actionBusy === 'dispatchStudy'"
-          :disabled="!!actionBusy"
-          @click="runAction('dispatchStudy')"
-        >
-          自动偷师一次
-        </BaseButton>
-        <BaseButton
-          size="sm"
-          variant="secondary"
-          :loading="actionBusy === 'recallStudy'"
-          :disabled="!!actionBusy || !snapshot.studyDispatches?.some(d => d.completed)"
-          @click="runAction('recallStudy')"
-        >
-          召回已完成偷师
-        </BaseButton>
-        <BaseButton
-          size="sm"
-          variant="secondary"
-          :loading="actionBusy === 'claimTasks'"
-          :disabled="!!actionBusy"
-          @click="runAction('claimTasks')"
-        >
-          领取餐厅任务
-        </BaseButton>
-        <BaseButton
-          size="sm"
-          variant="secondary"
-          :loading="actionBusy === 'claimGrowthFund'"
-          :disabled="!!actionBusy || !(snapshot.growthFund && snapshot.growthFund.claimableCount > 0)"
-          @click="runAction('claimGrowthFund')"
-        >
-          {{ snapshot.growthFund ? `领爆单计划 (${snapshot.growthFund.claimableCount})` : '爆单计划' }}
-        </BaseButton>
-        <BaseButton
-          size="sm"
-          variant="secondary"
-          :loading="actionBusy === 'cleanSocialItems'"
-          :disabled="!!actionBusy || !(snapshot.socialItems?.length)"
-          @click="runAction('cleanSocialItems')"
-        >
-          清理捣乱道具 ({{ snapshot.socialItems?.length || 0 }})
-        </BaseButton>
-        <BaseButton
-          size="sm"
-          variant="secondary"
-          :loading="actionBusy === 'claimEmploymentReward'"
-          :disabled="!!actionBusy"
-          @click="runAction('claimEmploymentReward')"
-        >
-          领取雇佣奖励 ({{ snapshot.pendingRewards?.length || 0 }})
-        </BaseButton>
-      </div>
 
       <div v-if="props.section === 'overview'" class="space-y-4">
         <RestaurantScene

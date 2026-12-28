@@ -20,7 +20,7 @@ const { scene } = storeToRefs(sceneStore)
 
 type FarmTab = 'farm' | 'bag' | 'task'
 type RanchTab = 'animals' | 'facilities' | 'lab' | 'decor' | 'bag' | 'tasks'
-type RestaurantTab = 'overview' | 'staff' | 'decor' | 'tasks'
+type RestaurantTab = 'overview' | 'staff' | 'decor'
 
 const FARM_TABS: Array<{ value: FarmTab, label: string, icon: string }> = [
   { value: 'farm', label: '我的农场', icon: 'i-carbon-sprout' },
@@ -48,7 +48,6 @@ const RESTAURANT_TABS: Array<{ value: RestaurantTab, label: string, icon: string
   { value: 'overview', label: '我的餐厅', icon: 'i-carbon-restaurant' },
   { value: 'staff', label: '员工与偷师', icon: 'i-carbon-user-multiple' },
   { value: 'decor', label: '装修与布局', icon: 'i-carbon-building' },
-  { value: 'tasks', label: '日常与奖励', icon: 'i-carbon-task' },
 ]
 
 const farmTab = ref<FarmTab>('farm')
