@@ -2,6 +2,7 @@
 import { storeToRefs } from 'pinia'
 import { computed, onMounted, ref, watch } from 'vue'
 import api from '@/api'
+import RestaurantScene from '@/components/RestaurantScene.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { useAccountStore } from '@/stores/account'
 import { useStatusStore } from '@/stores/status'
@@ -574,6 +575,41 @@ onMounted(() => {
         >
           领取雇佣奖励 ({{ snapshot.pendingRewards?.length || 0 }})
         </BaseButton>
+      </div>
+
+      <div v-if="props.section === 'overview'" class="space-y-4">
+        <RestaurantScene
+          :snapshot="snapshot"
+          :action-busy="actionBusy"
+          @action="runAction"
+        />
+
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-3">
+            <div class="text-xs text-gray-500 dark:text-gray-400">餐厅等级 / 经验</div>
+            <div class="mt-1 text-base font-semibold text-gray-900 dark:text-gray-100">
+              Lv.{{ snapshot.profile?.level ?? 0 }} · {{ snapshot.profile?.exp ?? 0 }}
+            </div>
+          </div>
+          <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-3">
+            <div class="text-xs text-gray-500 dark:text-gray-400">菜槽总库存</div>
+            <div class="mt-1 text-base font-semibold text-gray-900 dark:text-gray-100">
+              {{ unlockedSlots.reduce((sum, s) => sum + s.remaining, 0) }} / {{ unlockedSlots.reduce((sum, s) => sum + s.capacity, 0) }}
+            </div>
+          </div>
+          <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-3">
+            <div class="text-xs text-gray-500 dark:text-gray-400">待清理垃圾 / 道具</div>
+            <div class="mt-1 text-base font-semibold text-gray-900 dark:text-gray-100">
+              {{ trashCount }} 处 / {{ socialItemCount }} 个
+            </div>
+          </div>
+          <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-3">
+            <div class="text-xs text-gray-500 dark:text-gray-400">待领工资 / 奖励</div>
+            <div class="mt-1 text-base font-semibold text-gray-900 dark:text-gray-100">
+              {{ claimableWageCount }} 条 / {{ snapshot.pendingRewards?.length || 0 }} 项
+            </div>
+          </div>
+        </div>
       </div>
 
       <div v-if="props.section === 'overview'" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
