@@ -805,15 +805,20 @@ onMounted(() => {
       </div>
 
       <div v-if="props.section === 'staff'" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
-        <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
-          偷师派遣（{{ snapshot.studyDispatches?.length || 0 }}）
-        </h3>
-        <div v-if="!snapshot.studyDispatches?.length" class="text-xs text-gray-500 dark:text-gray-400">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
+            进行中偷师（{{ activeStudyCount + completedStudyCount }}）
+          </h3>
+          <BaseButton size="sm" variant="secondary" :loading="actionBusy === 'dispatchStudy'" :disabled="!!actionBusy || (activeStudyCount + completedStudyCount) > 0" @click="runAction('dispatchStudy')">
+            自动偷师一次
+          </BaseButton>
+        </div>
+        <div v-if="(activeStudyCount + completedStudyCount) === 0" class="text-xs text-gray-500 dark:text-gray-400">
           当前没有进行中的偷师派遣。
         </div>
         <div v-else class="grid gap-2 sm:grid-cols-2">
           <div
-            v-for="item in snapshot.studyDispatches"
+            v-for="item in (snapshot.studyDispatches || []).filter(d => d.endReason === 0)"
             :key="item.dispatchId"
             class="flex items-center justify-between gap-2 border border-gray-200 rounded-lg px-3 py-2 text-xs dark:border-gray-700"
           >
@@ -843,6 +848,30 @@ onMounted(() => {
               >
                 {{ item.completed ? '召回领奖' : '召回' }}
               </BaseButton>
+            </div>
+          </div>
+        </div>
+        <div v-if="endedStudyCount > 0" class="pt-2 border-t border-gray-100 dark:border-gray-800 space-y-2">
+          <div class="text-xs font-medium text-gray-500 dark:text-gray-400">
+            历史偷师记录（{{ endedStudyCount }} 条已结算）
+          </div>
+          <div class="grid gap-2 sm:grid-cols-2">
+            <div
+              v-for="item in (snapshot.studyDispatches || []).filter(d => d.endReason > 0)"
+              :key="`ended-${item.dispatchId}`"
+              class="flex items-center justify-between gap-2 border border-gray-100 rounded-lg bg-gray-50/60 px-3 py-2 text-xs text-gray-500 dark:border-gray-800 dark:bg-gray-900/40 dark:text-gray-400"
+            >
+              <div>
+                <div class="font-medium text-gray-700 dark:text-gray-300">
+                  好友 {{ item.hostGid }} · 菜品 #{{ item.dishId }}
+                </div>
+                <div class="mt-0.5">
+                  已学 {{ item.learnedSec }}s · 获得熟练度 {{ item.gainedProficiency }} / {{ item.expectedProficiency }}
+                </div>
+              </div>
+              <span class="shrink-0 rounded bg-gray-200/80 px-2 py-0.5 text-[11px] text-gray-600 dark:bg-gray-800 dark:text-gray-400">
+                已结束
+              </span>
             </div>
           </div>
         </div>
