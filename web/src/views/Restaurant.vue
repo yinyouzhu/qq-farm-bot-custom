@@ -578,15 +578,18 @@ onMounted(() => {
               :key="s.staffId"
               class="flex items-center justify-between gap-2 border border-gray-200 rounded px-2.5 py-1.5 text-xs dark:border-gray-700"
             >
-              <span>员工 #{{ s.cfgId || s.staffId }} · 岗位 {{ s.job }}</span>
+              <span>
+                员工 #{{ s.cfgId || s.staffId }} · 岗位 {{ s.job }}
+                <span v-if="s.employmentId <= 0" class="ml-1 text-[11px] text-gray-400">(系统员工)</span>
+              </span>
               <div class="flex gap-1.5">
-                <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy || !s.canChangeJob" @click="runAction('changeStaffJob', { employmentId: s.employmentId, job: s.job === 1 ? 2 : 1 })">
+                <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy || !s.canChangeJob || s.employmentId <= 0" @click="runAction('changeStaffJob', { employmentId: s.employmentId, job: s.job === 1 ? 2 : 1 })">
                   换岗
                 </BaseButton>
-                <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy" @click="runAction('trustCheckStart', { employmentId: s.employmentId, option: 1 })">
+                <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy || s.employmentId <= 0" :title="s.employmentId <= 0 ? '仅好友雇佣员工支持信任检查' : ''" @click="runAction('trustCheckStart', { employmentId: s.employmentId, option: 1 })">
                   信任检查
                 </BaseButton>
-                <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy" @click="runAction('dismissStaff', { employmentId: s.employmentId })">
+                <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy || s.employmentId <= 0" @click="runAction('dismissStaff', { employmentId: s.employmentId })">
                   解雇
                 </BaseButton>
               </div>

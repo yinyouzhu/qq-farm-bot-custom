@@ -274,17 +274,28 @@ function normalizeRestaurantSnapshot(
         x: toNum(item?.x),
         y: toNum(item?.y),
     }));
-    const staffs = (Array.isArray(restaurant?.staffs) ? restaurant.staffs : []).map((s: any) => ({
-        staffId: toNum(s?.staff_id),
-        job: toNum(s?.job),
-        endAt: toNum(s?.end_at),
-        canChangeJob: s?.can_change_job === true,
-        cfgId: toNum(s?.cfg_id),
-        employmentId: toNum(s?.employment_id),
-    }));
+    const employerStaffList = Array.isArray(employ?.employer_state?.staffs) ? employ.employer_state.staffs : [];
+    const employerEmpByStaff = new Map<number, number>();
+    for (const es of employerStaffList) {
+        const sid = toNum(es?.staff_id);
+        const eid = toNum(es?.employment_id);
+        if (sid > 0 && eid > 0) employerEmpByStaff.set(sid, eid);
+    }
+    const staffs = (Array.isArray(restaurant?.staffs) ? restaurant.staffs : []).map((s: any) => {
+        const staffId = toNum(s?.staff_id);
+        const employmentId = toNum(s?.employment_id) || employerEmpByStaff.get(staffId) || 0;
+        return {
+            staffId,
+            job: toNum(s?.job),
+            endAt: toNum(s?.end_at),
+            canChangeJob: s?.can_change_job === true,
+            cfgId: toNum(s?.cfg_id),
+            employmentId,
+        };
+    });
     const trustChecks: any[] = [];
-    for (const s of (Array.isArray(restaurant?.staffs) ? restaurant.staffs : [])) {
-        const empId = toNum(s?.employment_id);
+    for (const s of [...(Array.isArray(restaurant?.staffs) ? restaurant.staffs : []), ...employerStaffList]) {
+        const empId = toNum(s?.employment_id) || employerEmpByStaff.get(toNum(s?.staff_id)) || 0;
         for (const tc of (Array.isArray(s?.trust_checks) ? s.trust_checks : [])) {
             trustChecks.push({
                 employmentId: empId,

@@ -16,7 +16,7 @@ import { useFriendStore } from '@/stores/friend'
 import { mysteryShopSelectionSummary } from '@/utils/mystery-shop'
 import { isRanchActionActive, isRanchFeedStage, isRanchGroupOn, RANCH_AUTOMATION_DEFAULTS, RANCH_AUTOMATION_GROUPS, RANCH_AUTOMATION_LIMITS, RANCH_AUTOMATION_SWITCHES, RANCH_BAG_FALLBACK_OPTIONS, RANCH_FEED_STAGE_HINTS, RANCH_FEED_STAGE_OPTIONS, RANCH_GIANT_BOOK_FALLBACK_OPTIONS, RANCH_STRATEGY_OPTIONS, ranchUsesPreferredAnimal, setRanchGroupEnabled } from '@/utils/ranch'
 
-type ModuleKey = 'planting' | 'fertilizer' | 'friends' | 'steal' | 'merchant' | 'rare_shop' | 'activity' | 'ranch'
+type ModuleKey = 'planting' | 'fertilizer' | 'friends' | 'steal' | 'merchant' | 'rare_shop' | 'activity' | 'ranch' | 'restaurant'
 
 const props = defineProps<{
   currentAccountName: string | null
@@ -126,6 +126,7 @@ const moduleInfo: Record<ModuleKey, { title: string, description: string, icon: 
   rare_shop: { title: '稀有商店', description: '自动购买稀有种子并看广告换架', icon: 'i-carbon-flash', image: '', tone: 'amber' },
   activity: { title: '日常与活动', description: '日常任务、活动奖励和活动道具', icon: 'i-carbon-events', image: '/game-config/module_icons/activity-task.png', tone: 'violet' },
   ranch: { title: '牧场', description: '栏舍养殖、牧草罐头、好友牧场与每日奖励', icon: 'i-carbon-wheat', image: '/game-config/module_icons/ranch.png', tone: 'lime' },
+  restaurant: { title: '餐厅', description: '补菜下单、员工雇佣、偷师派遣、好友餐厅与每日奖励', icon: 'i-carbon-restaurant', image: '', tone: 'orange' },
 }
 
 const activeInfo = computed(() => activeModule.value ? moduleInfo[activeModule.value] : null)
@@ -248,6 +249,25 @@ function summaryTags(key: ModuleKey) {
       `好友牧场${automation.value.automation.ranch_friend_enabled === true ? '开' : '关'}`,
       `每日奖励${automation.value.automation.ranch_reward_enabled === true ? '开' : '关'}`,
       `巡查间隔 ${ranchCheckMinutes.value} 分钟`,
+    ]
+  }
+  if (key === 'restaurant') {
+    const paused = automation.value.automation.restaurant_enabled !== true
+    const restKeys = [
+      'restaurant_restock', 'restaurant_process_orders', 'restaurant_place_orders',
+      'restaurant_clean_trash', 'restaurant_clean_social_items', 'restaurant_claim_wage',
+      'restaurant_claim_employment_reward', 'restaurant_auto_hire', 'restaurant_trust_check',
+      'restaurant_share', 'restaurant_task', 'restaurant_growth_fund',
+      'restaurant_friend_enabled', 'restaurant_study_recall', 'restaurant_study_dispatch',
+      'restaurant_pay_tuition', 'restaurant_evict_learners',
+    ]
+    const activeCount = restKeys.filter(k => automation.value.automation[k] === true).length
+    const mins = Math.max(1, Math.min(120, Math.trunc(Number(automation.value.automation.restaurant_check_minutes) || 5)))
+    return [
+      paused ? '总开关已暂停' : `已开 ${activeCount}/${restKeys.length} 项`,
+      `好友餐厅${automation.value.automation.restaurant_friend_enabled === true ? '开' : '关'}`,
+      `偷师派遣${automation.value.automation.restaurant_study_dispatch === true ? '开' : '关'}`,
+      `巡查间隔 ${mins} 分钟`,
     ]
   }
   return [
@@ -1088,27 +1108,34 @@ watch(() => props.currentAccountId, loadQixiFriends)
               </section>
             </div>
 
-            <div v-else class="space-y-4">
+            <div v-else-if="activeModule === 'restaurant'" class="space-y-4">
               <section class="border border-gray-100 rounded-lg bg-gray-50/70 p-4 space-y-3 dark:border-gray-700 dark:bg-gray-900/25">
-                <div class="text-sm text-gray-700 font-medium dark:text-gray-300">
-                  日常任务
+                <div class="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 class="text-sm font-medium">
+                      餐厅自动化总开关
+                    </h3>
+                    <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      需先在游戏内解锁餐厅（场景 3）。开启总开关后按巡查间隔自动切换进餐厅处理各项任务，结束后切回原场景。
+                    </div>
+                  </div>
+                  <BaseSwitch v-model="automation.automation.restaurant_enabled" label="启用餐厅自动化" />
                 </div>
-                <div class="grid gap-3 sm:grid-cols-2">
-                  <BaseSwitch v-model="automation.automation.task" label="自动完成日常任务" />
+                <div class="max-w-xs">
+                  <BaseInput
+                    v-model.number="automation.automation.restaurant_check_minutes"
+                    label="巡查间隔（分钟，1-120）"
+                    type="number"
+                    min="1"
+                    max="120"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                  />
                 </div>
               </section>
 
               <section class="border border-gray-100 rounded-lg p-4 space-y-3 dark:border-gray-700">
-                <div class="flex items-start justify-between gap-3">
-                  <div>
-                    <h3 class="text-sm font-medium">
-                      餐厅自动化 (MVP)
-                    </h3>
-                    <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                      需先在游戏内解锁餐厅（场景 3）。开启总开关后按巡查间隔自动切换进餐厅处理核心日常，结束后切回原场景。
-                    </div>
-                  </div>
-                  <BaseSwitch v-model="automation.automation.restaurant_enabled" label="启用餐厅自动化" />
+                <div class="text-sm text-gray-700 font-medium dark:text-gray-300">
+                  自家餐厅经营
                 </div>
                 <div class="grid gap-3 sm:grid-cols-2">
                   <BaseSwitch
@@ -1137,16 +1164,6 @@ watch(() => props.currentAccountId, loadQixiFriends)
                     label="自动清理捣乱道具"
                   />
                   <BaseSwitch
-                    v-model="automation.automation.restaurant_claim_wage"
-                    :disabled="saving || automation.automation.restaurant_enabled !== true"
-                    label="自动领取打工工资"
-                  />
-                  <BaseSwitch
-                    v-model="automation.automation.restaurant_claim_employment_reward"
-                    :disabled="saving || automation.automation.restaurant_enabled !== true"
-                    label="自动领取雇佣奖励"
-                  />
-                  <BaseSwitch
                     v-model="automation.automation.restaurant_auto_hire"
                     :disabled="saving || automation.automation.restaurant_enabled !== true"
                     label="自动雇佣空缺员工"
@@ -1156,35 +1173,23 @@ watch(() => props.currentAccountId, loadQixiFriends)
                     :disabled="saving || automation.automation.restaurant_enabled !== true"
                     label="自动处理信任检查"
                   />
+                </div>
+              </section>
+
+              <section class="border border-gray-100 rounded-lg p-4 space-y-3 dark:border-gray-700">
+                <div class="text-sm text-gray-700 font-medium dark:text-gray-300">
+                  打工、偷师与访客
+                </div>
+                <div class="grid gap-3 sm:grid-cols-2">
                   <BaseSwitch
-                    v-model="automation.automation.restaurant_share"
+                    v-model="automation.automation.restaurant_claim_wage"
                     :disabled="saving || automation.automation.restaurant_enabled !== true"
-                    label="自动领取每日分享"
+                    label="自动领取打工工资"
                   />
                   <BaseSwitch
-                    v-model="automation.automation.restaurant_task"
+                    v-model="automation.automation.restaurant_claim_employment_reward"
                     :disabled="saving || automation.automation.restaurant_enabled !== true"
-                    label="自动领取餐厅任务"
-                  />
-                  <BaseSwitch
-                    v-model="automation.automation.restaurant_growth_fund"
-                    :disabled="saving || automation.automation.restaurant_enabled !== true"
-                    label="自动领取爆单计划奖励"
-                  />
-                  <BaseSwitch
-                    v-model="automation.automation.restaurant_friend_enabled"
-                    :disabled="saving || automation.automation.restaurant_enabled !== true"
-                    label="启用好友餐厅巡查"
-                  />
-                  <BaseSwitch
-                    v-model="automation.automation.restaurant_friend_clean"
-                    :disabled="saving || automation.automation.restaurant_enabled !== true || automation.automation.restaurant_friend_enabled !== true"
-                    label="好友餐厅自动清理垃圾"
-                  />
-                  <BaseSwitch
-                    v-model="automation.automation.restaurant_friend_mooch"
-                    :disabled="saving || automation.automation.restaurant_enabled !== true || automation.automation.restaurant_friend_enabled !== true"
-                    label="好友餐厅自动蹭饭"
+                    label="自动领取雇佣奖励"
                   />
                   <BaseSwitch
                     v-model="automation.automation.restaurant_study_recall"
@@ -1207,15 +1212,64 @@ watch(() => props.currentAccountId, loadQixiFriends)
                     label="自动驱赶自家餐厅偷师者"
                   />
                 </div>
-                <div class="max-w-xs">
-                  <BaseInput
-                    v-model.number="automation.automation.restaurant_check_minutes"
-                    label="巡查间隔（分钟，1-120）"
-                    type="number"
-                    min="1"
-                    max="120"
+              </section>
+
+              <section class="border border-gray-100 rounded-lg p-4 space-y-3 dark:border-gray-700">
+                <div class="flex items-center justify-between">
+                  <div class="text-sm text-gray-700 font-medium dark:text-gray-300">
+                    好友餐厅互动
+                  </div>
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_friend_enabled"
                     :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="启用好友餐厅巡查"
                   />
+                </div>
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_friend_clean"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true || automation.automation.restaurant_friend_enabled !== true"
+                    label="好友餐厅自动清理垃圾"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_friend_mooch"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true || automation.automation.restaurant_friend_enabled !== true"
+                    label="好友餐厅自动蹭饭"
+                  />
+                </div>
+              </section>
+
+              <section class="border border-gray-100 rounded-lg p-4 space-y-3 dark:border-gray-700">
+                <div class="text-sm text-gray-700 font-medium dark:text-gray-300">
+                  每日与活动奖励
+                </div>
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_share"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动领取每日分享"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_task"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动领取餐厅任务（含3倍）"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_growth_fund"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动领取爆单计划奖励"
+                  />
+                </div>
+              </section>
+            </div>
+
+            <div v-else class="space-y-4">
+              <section class="border border-gray-100 rounded-lg bg-gray-50/70 p-4 space-y-3 dark:border-gray-700 dark:bg-gray-900/25">
+                <div class="text-sm text-gray-700 font-medium dark:text-gray-300">
+                  日常任务
+                </div>
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <BaseSwitch v-model="automation.automation.task" label="自动完成日常任务" />
                 </div>
               </section>
 
