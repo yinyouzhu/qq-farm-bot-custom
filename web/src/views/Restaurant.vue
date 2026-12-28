@@ -174,9 +174,35 @@ const furnitureIdInput = ref(0)
 const placeIdsInput = ref('1,2')
 
 const unlockedSlots = computed(() => (snapshot.value?.slots || []).filter(s => s.unlocked))
+const lowStockCount = computed(() => unlockedSlots.value.filter(s => s.dishId > 0 && s.remaining < s.capacity).length)
 const readyOrderCount = computed(() => (snapshot.value?.openOrders || []).filter(o => o.ready).length)
 const trashCount = computed(() => (snapshot.value?.trashes || []).length)
+const socialItemCount = computed(() => (snapshot.value?.socialItems || []).length)
 const claimableWageCount = computed(() => (snapshot.value?.employeeState?.claimableWageIds || []).length)
+const completedStudyCount = computed(() => (snapshot.value?.studyDispatches || []).filter(d => d.completed).length)
+
+const pendingTodos = computed(() => {
+  const s = snapshot.value
+  if (!s) return []
+  const list: Array<{ key: string, label: string, countText: string, action: string }> = []
+  if (readyOrderCount.value > 0)
+    list.push({ key: 'orders', label: '可结算订单', countText: `${readyOrderCount.value} 单`, action: 'processOrders' })
+  if (lowStockCount.value > 0)
+    list.push({ key: 'restock', label: '缺菜菜槽', countText: `${lowStockCount.value} 槽`, action: 'restock' })
+  if (trashCount.value > 0)
+    list.push({ key: 'trash', label: '待清理垃圾', countText: `${trashCount.value} 处`, action: 'cleanTrash' })
+  if (socialItemCount.value > 0)
+    list.push({ key: 'social', label: '捣乱道具', countText: `${socialItemCount.value} 个`, action: 'cleanSocialItems' })
+  if (claimableWageCount.value > 0)
+    list.push({ key: 'wage', label: '待领工资', countText: `${claimableWageCount.value} 条`, action: 'claimWage' })
+  if (completedStudyCount.value > 0)
+    list.push({ key: 'study', label: '已完成偷师', countText: `${completedStudyCount.value} 项`, action: 'recallStudy' })
+  if (s.dailyShare && !s.dailyShare.claimed)
+    list.push({ key: 'share', label: '每日分享奖励', countText: '待领取', action: 'dailyShare' })
+  if (s.growthFund && s.growthFund.claimableCount > 0)
+    list.push({ key: 'fund', label: '爆单计划奖励', countText: `${s.growthFund.claimableCount} 档`, action: 'claimGrowthFund' })
+  return list
+})
 
 function formatDateTime(ms: number) {
   if (!ms)
@@ -256,7 +282,7 @@ onMounted(() => {
 
 <template>
   <div class="space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-3 border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 shadow-[var(--shadow-1)]">
+    <div v-if="props.section !== 'all'" class="flex flex-wrap items-center justify-between gap-3 border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 shadow-[var(--shadow-1)]">
       <div>
         <h2 class="text-base text-gray-900 font-semibold dark:text-gray-100">
           {{ snapshot?.profile?.name || '我的餐厅' }}
@@ -266,7 +292,7 @@ onMounted(() => {
             Lv.{{ snapshot.profile.level }} · 经验 {{ snapshot.profile.exp }} · 菜槽 {{ unlockedSlots.length }} 个 · 进行中订单 {{ snapshot.openOrders?.length || 0 }} 单
           </template>
           <template v-else>
-            查看餐厅菜槽、订单、打工与垃圾状态，并支持一键执行日常操作。
+            管理餐厅菜槽、员工、偷师、装修与日常操作。
           </template>
         </p>
       </div>
@@ -281,11 +307,11 @@ onMounted(() => {
       </BaseButton>
     </div>
 
-    <div v-if="!currentAccountId" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-8 text-center text-sm text-gray-500 dark:text-gray-400">
+    <div v-if="!currentAccountId" class="ui-card rounded-xl p-8 text-center text-sm text-gray-500 dark:text-gray-400">
       请先在右上角选择或登录一个账号。
     </div>
 
-    <div v-else-if="loading && !snapshot" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-8 text-center text-sm text-gray-500 dark:text-gray-400">
+    <div v-else-if="loading && !snapshot" class="ui-card rounded-xl p-8 text-center text-sm text-gray-500 dark:text-gray-400">
       正在加载餐厅数据...
     </div>
 
@@ -298,6 +324,27 @@ onMounted(() => {
     </div>
 
     <template v-else-if="snapshot">
+      <div v-if="props.section === 'all'" class="flex shrink-0 flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <span class="flex items-center gap-1 rounded bg-amber-50 px-2 py-1 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
+            <div class="i-carbon-restaurant" />
+            餐厅 Lv.{{ snapshot.profile?.level ?? 0 }}
+          </span>
+          <span class="flex items-center gap-1 rounded bg-gray-100 px-2 py-1 text-gray-600 dark:bg-gray-800 dark:text-gray-300">
+            <div class="i-carbon-box" />
+            菜槽 {{ unlockedSlots.length }} · 订单 {{ snapshot.openOrders?.length || 0 }}
+          </span>
+          <span v-if="loading" class="flex items-center gap-1 text-gray-400">
+            <div class="i-carbon-renew animate-spin" />
+            读取中
+          </span>
+        </div>
+        <BaseButton variant="secondary" size="sm" :loading="loading" :disabled="loading" @click="fetchSnapshot(); refreshLogs()">
+          <div class="i-carbon-renew mr-1" />
+          刷新
+        </BaseButton>
+      </div>
+
       <div v-if="errorMsg" class="border border-red-200 rounded-xl bg-red-50 px-4 py-3 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-300">
         {{ errorMsg }}
       </div>
@@ -305,42 +352,143 @@ onMounted(() => {
         {{ actionNotice }}
       </div>
 
-      <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-3">
-          <div class="text-xs text-gray-500 dark:text-gray-400">
-            可结算订单
+      <template v-if="props.section === 'all'">
+        <div class="grid grid-cols-1 shrink-0 gap-4 lg:grid-cols-3 sm:grid-cols-2">
+          <div class="ui-card metric-card min-h-[140px] flex flex-col justify-between rounded-lg p-4">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="truncate text-base font-bold">
+                  {{ snapshot.profile?.name || '我的餐厅' }}
+                </div>
+                <div class="mt-1 flex items-center gap-1 text-xs text-gray-400">
+                  <div class="h-1.5 w-1.5 rounded-full bg-green-500" />
+                  餐厅 Lv.{{ snapshot.profile?.level ?? 0 }}
+                </div>
+              </div>
+              <div class="shrink-0 rounded-lg bg-amber-100 px-2 py-0.5 text-xs text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
+                {{ snapshot.expansion ? `${snapshot.expansion.x}x${snapshot.expansion.y}` : '营业中' }}
+              </div>
+            </div>
+            <div class="mt-4 flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
+              <span>餐厅经验</span>
+              <span class="font-medium text-gray-700 dark:text-gray-200">{{ snapshot.profile?.exp ?? 0 }}</span>
+            </div>
           </div>
-          <div class="mt-1 text-lg text-gray-900 font-semibold dark:text-gray-100">
-            {{ readyOrderCount }} / {{ snapshot.openOrders?.length || 0 }}
-          </div>
-        </div>
-        <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-3">
-          <div class="text-xs text-gray-500 dark:text-gray-400">
-            待清理垃圾
-          </div>
-          <div class="mt-1 text-lg text-gray-900 font-semibold dark:text-gray-100">
-            {{ trashCount }}
-          </div>
-        </div>
-        <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-3">
-          <div class="text-xs text-gray-500 dark:text-gray-400">
-            待领工资
-          </div>
-          <div class="mt-1 text-lg text-gray-900 font-semibold dark:text-gray-100">
-            {{ claimableWageCount }}
-          </div>
-        </div>
-        <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-3">
-          <div class="text-xs text-gray-500 dark:text-gray-400">
-            每日分享
-          </div>
-          <div class="mt-1 text-lg font-semibold" :class="snapshot.dailyShare?.claimed ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'">
-            {{ snapshot.dailyShare?.claimed ? '已领取' : '待领取' }}
-          </div>
-        </div>
-      </div>
 
-      <div v-if="props.section === 'all' || props.section === 'overview' || props.section === 'tasks'" class="flex flex-wrap gap-2 border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4">
+          <div class="ui-card metric-card min-h-[140px] flex flex-col justify-between rounded-lg p-4">
+            <div class="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
+              <span>菜槽与订单</span>
+              <span>已解锁 {{ unlockedSlots.length }} 槽</span>
+            </div>
+            <div class="my-2 flex items-baseline gap-3">
+              <div>
+                <span class="text-2xl font-bold text-gray-900 dark:text-gray-100">{{ readyOrderCount }}</span>
+                <span class="ml-1 text-xs text-gray-400">/ {{ snapshot.openOrders?.length || 0 }} 可结算</span>
+              </div>
+            </div>
+            <div class="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
+              <span>缺菜 {{ lowStockCount }} 槽</span>
+              <span>垃圾 {{ trashCount }} · 道具 {{ socialItemCount }}</span>
+            </div>
+          </div>
+
+          <div class="ui-card metric-card min-h-[140px] flex flex-col justify-between rounded-lg p-4">
+            <div class="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
+              <span>员工与日常</span>
+              <span>员工 {{ snapshot.staffs?.length || 0 }}/{{ snapshot.employerState?.maxStaffs || 0 }}</span>
+            </div>
+            <div class="my-2 flex items-baseline gap-3">
+              <div>
+                <span class="text-2xl font-bold text-gray-900 dark:text-gray-100">{{ snapshot.studyDispatches?.length || 0 }}</span>
+                <span class="ml-1 text-xs text-gray-400">项偷师派遣</span>
+              </div>
+            </div>
+            <div class="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
+              <span>每日分享：{{ snapshot.dailyShare?.claimed ? '已领' : '待领' }}</span>
+              <span>爆单计划：{{ snapshot.growthFund ? `${snapshot.growthFund.claimableCount} 档待领` : '未开启' }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(280px,1fr)]">
+          <div class="min-w-0">
+            <div class="ui-card-elevated rounded-lg p-3 sm:p-4">
+              <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h3 class="flex items-center gap-2 text-lg font-medium">
+                  <div class="i-carbon-document" />
+                  <span>餐厅日志</span>
+                  <span class="text-xs text-gray-400 font-normal">{{ restaurantLogs.length }} 条</span>
+                </h3>
+                <BaseButton variant="secondary" size="sm" :loading="logsLoading" :disabled="logsLoading" @click="refreshLogs">
+                  <div class="i-carbon-renew mr-1" />
+                  刷新
+                </BaseButton>
+              </div>
+              <div class="ui-subtle-panel relative max-h-[360px] min-h-[180px] overflow-x-hidden overflow-y-auto rounded-lg p-1.5 text-sm sm:p-2">
+                <div v-if="!restaurantLogs.length" class="py-8 text-center">
+                  <div class="i-carbon-document-blank mx-auto mb-3 text-3xl text-gray-300" />
+                  <div class="text-sm text-gray-500 dark:text-gray-400">
+                    暂无餐厅日志
+                  </div>
+                  <div class="mt-1 text-xs text-gray-400">
+                    开启餐厅自动化或执行操作后，会在这里追加记录。
+                  </div>
+                </div>
+                <div
+                  v-for="entry in restaurantLogs"
+                  :key="entry.id"
+                  class="grid grid-cols-1 mb-0.5 gap-x-2 gap-y-1 border border-transparent rounded-md px-2.5 py-1.5 transition-colors sm:grid-cols-[auto_1fr] sm:gap-y-0 hover:bg-gray-50 dark:hover:bg-gray-800/50"
+                >
+                  <span class="select-none whitespace-nowrap pt-0.5 text-xs text-gray-400 font-mono">{{ formatDateTime(entry.ts || 0) }}</span>
+                  <div class="min-w-0 flex flex-wrap items-start gap-1">
+                    <span
+                      class="shrink-0 rounded px-1.5 py-0.5 text-xs font-bold"
+                      :class="entry.meta?.result === 'error' ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'"
+                    >
+                      {{ entry.meta?.result === 'error' ? '失败' : '完成' }}
+                    </span>
+                    <span class="min-w-0 break-words leading-5" :class="entry.meta?.result === 'error' ? 'text-red-600 dark:text-red-400' : 'text-gray-700 dark:text-gray-300'">
+                      {{ entry.msg }}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="min-w-0 space-y-4">
+            <div class="ui-card flex shrink-0 flex-col rounded-lg p-3.5">
+              <h3 class="mb-3 flex items-center gap-2 text-base font-medium 2xl:text-lg">
+                <div class="i-carbon-task-complete" />
+                <span>待处理</span>
+              </h3>
+              <div v-if="!pendingTodos.length" class="ui-subtle-panel flex flex-col items-center justify-center gap-1 rounded-lg p-4 text-center">
+                <div class="i-carbon-checkmark-filled text-2xl text-emerald-400" />
+                <div class="text-xs text-gray-500 dark:text-gray-400">
+                  暂无待处理事项
+                </div>
+              </div>
+              <div v-else class="space-y-2">
+                <div
+                  v-for="todo in pendingTodos"
+                  :key="todo.key"
+                  class="flex items-center justify-between gap-2 border border-gray-200 rounded-lg px-2.5 py-2 text-xs dark:border-gray-700"
+                >
+                  <div>
+                    <div class="font-medium text-gray-800 dark:text-gray-200">{{ todo.label }}</div>
+                    <div class="text-gray-400">{{ todo.countText }}</div>
+                  </div>
+                  <BaseButton size="sm" variant="secondary" :loading="actionBusy === todo.action" :disabled="!!actionBusy" @click="runAction(todo.action)">
+                    处理
+                  </BaseButton>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <div v-if="props.section === 'tasks'" class="flex flex-wrap gap-2 border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4">
         <BaseButton size="sm" :loading="actionBusy === 'restock'" :disabled="!!actionBusy" @click="runAction('restock')">
           一键补菜
         </BaseButton>
@@ -418,7 +566,7 @@ onMounted(() => {
         </BaseButton>
       </div>
 
-      <div v-if="props.section === 'all' || props.section === 'overview'" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
+      <div v-if="props.section === 'overview'" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
         <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
           菜槽库存
         </h3>
@@ -463,8 +611,8 @@ onMounted(() => {
         </div>
       </div>
 
-      <div v-if="props.section === 'all' || props.section === 'decor' || props.section === 'staff'" class="grid gap-4 lg:grid-cols-2">
-        <div v-if="props.section === 'all' || props.section === 'decor'" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
+      <div v-if="props.section === 'decor' || props.section === 'staff'" class="grid gap-4 lg:grid-cols-2">
+        <div v-if="props.section === 'decor'" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
           <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
             餐厅设置与装修布局
           </h3>
@@ -544,7 +692,7 @@ onMounted(() => {
           </div>
         </div>
 
-        <div v-if="props.section === 'all' || props.section === 'staff'" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
+        <div v-if="props.section === 'staff'" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
           <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
             菜谱研发与员工管理
           </h3>
@@ -610,7 +758,7 @@ onMounted(() => {
         </div>
       </div>
 
-      <div v-if="props.section === 'all' || props.section === 'staff'" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
+      <div v-if="props.section === 'staff'" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
         <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
           偷师派遣（{{ snapshot.studyDispatches?.length || 0 }}）
         </h3>
@@ -654,7 +802,7 @@ onMounted(() => {
         </div>
       </div>
 
-      <div v-if="(props.section === 'all' || props.section === 'staff') && snapshot.hostLearners?.length" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
+      <div v-if="props.section === 'staff' && snapshot.hostLearners?.length" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
         <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
           自家餐厅偷师访客（{{ snapshot.hostLearners.length }}）
         </h3>
@@ -694,7 +842,7 @@ onMounted(() => {
         </div>
       </div>
 
-      <div v-if="props.section === 'all' || props.section === 'overview'" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
+      <div v-if="props.section === 'overview'" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
             进行中订单（{{ snapshot.openOrders?.length || 0 }}）
@@ -739,36 +887,6 @@ onMounted(() => {
             >
               {{ order.ready ? '可结算' : '进行中' }}
             </span>
-          </div>
-        </div>
-      </div>
-
-      <div v-if="props.section === 'all'" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
-            餐厅日志（{{ restaurantLogs.length }} 条）
-          </h3>
-          <BaseButton size="sm" variant="secondary" :loading="logsLoading" :disabled="logsLoading" @click="refreshLogs">
-            刷新日志
-          </BaseButton>
-        </div>
-        <div class="max-h-72 overflow-y-auto border border-gray-200 rounded-lg p-2 space-y-1 text-xs dark:border-gray-700">
-          <div v-if="!restaurantLogs.length" class="py-6 text-center text-gray-400">
-            暂无餐厅日志，开启餐厅自动化或执行操作后会在此记录。
-          </div>
-          <div
-            v-for="entry in restaurantLogs"
-            :key="entry.id"
-            class="flex items-start gap-2 rounded px-2 py-1 hover:bg-gray-50 dark:hover:bg-gray-800/50"
-          >
-            <span class="shrink-0 text-gray-400 font-mono">{{ formatDateTime(entry.ts || 0) }}</span>
-            <span
-              class="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium"
-              :class="entry.meta?.result === 'error' ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'"
-            >
-              {{ entry.meta?.result === 'error' ? '失败' : '完成' }}
-            </span>
-            <span class="break-words text-gray-700 dark:text-gray-300">{{ entry.msg }}</span>
           </div>
         </div>
       </div>
