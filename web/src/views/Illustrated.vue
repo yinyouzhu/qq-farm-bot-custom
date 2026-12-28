@@ -5,6 +5,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import CollectionsPanel from '@/components/illustrated/CollectionsPanel.vue'
 import IllustratedItemCard from '@/components/illustrated/IllustratedItemCard.vue'
 import RanchIllustratedPanel from '@/components/ranch/RanchIllustratedPanel.vue'
+import RestaurantRecipesPanel from '@/components/RestaurantRecipesPanel.vue'
+import api from '@/api'
 import RanchSceneHost from '@/components/ranch/RanchSceneHost.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
@@ -27,10 +29,59 @@ const collectionsStore = useCollectionsStore()
 const sceneStore = useSceneStore()
 const toast = useToastStore()
 
-const { currentAccountId } = storeToRefs(accountStore)
+const { currentAccountId, currentAccount } = storeToRefs(accountStore)
 const { scene } = storeToRefs(sceneStore)
 const { loaded, loading, claiming, error, refreshRequired } = storeToRefs(illustratedStore)
 const { snapshot: collectionsSnapshot, acting: collectionsActing } = storeToRefs(collectionsStore)
+
+const restaurantLoading = ref(false)
+const restaurantError = ref('')
+const restaurantActionBusy = ref<string | null>(null)
+const restaurantSnapshot = ref<any>(null)
+
+async function loadRestaurantRecipes() {
+  if (!currentAccountId.value || !currentAccount.value?.running || scene.value !== 'restaurant')
+    return
+  restaurantLoading.value = true
+  restaurantError.value = ''
+  try {
+    const res = await api.get('/api/restaurant')
+    if (res.data?.ok && res.data?.data) {
+      restaurantSnapshot.value = res.data.data
+    }
+    else {
+      restaurantError.value = res.data?.error || '读取餐厅菜谱失败'
+    }
+  }
+  catch (e: any) {
+    restaurantError.value = e?.response?.data?.error || e?.message || '读取餐厅菜谱失败'
+  }
+  finally {
+    restaurantLoading.value = false
+  }
+}
+
+async function runRestaurantAction(action: string, payload: Record<string, any> = {}) {
+  if (restaurantActionBusy.value)
+    return
+  restaurantActionBusy.value = action
+  try {
+    const res = await api.post(`/api/restaurant/${action}`, payload)
+    if (res.data?.ok) {
+      toast.success(res.data?.data?.message || '操作成功')
+      await loadRestaurantRecipes()
+    }
+    else {
+      toast.error(res.data?.error || '操作失败')
+    }
+  }
+  catch (e: any) {
+    toast.error(e?.response?.data?.error || e?.message || '操作失败')
+  }
+  finally {
+    restaurantActionBusy.value = null
+  }
+}
 
 /** 藏品册走 /api/collections，与 /api/illustrated 是两套后端快照，用独立的页签值区分。 */
 const COLLECTIONS_TAB = 'collections'
@@ -160,8 +211,13 @@ function getItemStatusLabel(item: any) {
 }
 
 async function refresh() {
-  // 牧场场景只读牧场快照，这份农场图鉴数据没有消费方，切回农场时再拉取。
-  if (!currentAccountId.value || scene.value === 'ranch')
+  if (!currentAccountId.value)
+    return
+  if (scene.value === 'restaurant') {
+    await loadRestaurantRecipes()
+    return
+  }
+  if (scene.value !== 'farm')
     return
   await illustratedStore.fetchSnapshot(currentAccountId.value)
 }
@@ -212,7 +268,7 @@ async function clearAllNew() {
   const accountId = currentAccountId.value
   // 只提交当前图鉴里确实带未读标记的条目，已读的不再重复上报。
   const fruitIds = freshItems.value.map(item => item.fruitId)
-  if (clearing.value || loading.value || !accountId || scene.value === 'ranch')
+  if (clearing.value || loading.value || !accountId || scene.value !== 'farm')
     return
   if (!fruitIds.length) {
     toast.warning('当前图鉴没有未读条目')
@@ -383,10 +439,28 @@ onMounted(() => {
       </div>
     </div>
 
-    <RanchSceneHost v-else view="illustrated" title="牧场图鉴" icon="i-carbon-book">
+    <RanchSceneHost v-else-if="scene === 'ranch'" view="illustrated" title="牧场图鉴" icon="i-carbon-book">
       <template #default="{ state, onRequest }">
         <RanchIllustratedPanel :state="state" @request="onRequest" />
       </template>
     </RanchSceneHost>
+
+    <div v-else class="space-y-4">
+      <div v-if="!currentAccount?.running" class="rounded-lg bg-white p-8 text-center text-sm text-gray-400 shadow dark:bg-gray-800">
+        账号未运行，请先启动账号后再查看餐厅菜谱。
+      </div>
+      <div v-else-if="restaurantLoading && !restaurantSnapshot" class="flex justify-center py-12">
+        <div class="i-svg-spinners-90-ring-with-bg text-3xl text-primary-500" />
+      </div>
+      <div v-else-if="restaurantError && !restaurantSnapshot" class="rounded-lg bg-red-50 p-6 text-center text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">
+        {{ restaurantError }}
+      </div>
+      <RestaurantRecipesPanel
+        v-else-if="restaurantSnapshot"
+        :snapshot="restaurantSnapshot"
+        :action-busy="restaurantActionBusy"
+        @action="runRestaurantAction"
+      />
+    </div>
   </section>
 </template>

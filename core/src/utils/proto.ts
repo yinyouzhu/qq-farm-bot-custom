@@ -415,6 +415,10 @@ async function loadProto(): Promise<void> {
     types.VisitEnterReply = root.lookupType('gamepb.visitpb.EnterReply');
     types.VisitLeaveRequest = root.lookupType('gamepb.visitpb.LeaveRequest');
     types.VisitLeaveReply = root.lookupType('gamepb.visitpb.LeaveReply');
+    types.VisitEnterSceneRequest = root.lookupType('gamepb.visitpb.EnterSceneRequest');
+    types.VisitEnterSceneReply = root.lookupType('gamepb.visitpb.EnterSceneReply');
+    types.VisitLeaveSceneRequest = root.lookupType('gamepb.visitpb.LeaveSceneRequest');
+    types.VisitLeaveSceneReply = root.lookupType('gamepb.visitpb.LeaveSceneReply');
 
     // 任务
     types.TaskInfoRequest = root.lookupType('gamepb.taskpb.TaskInfoRequest');

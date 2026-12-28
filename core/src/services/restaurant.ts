@@ -975,6 +975,30 @@ async function executeRecallCompletedStudies(studyDispatches: any): Promise<numb
     return recalled;
 }
 
+async function inFriendRestaurant<T>(hostGid: number, hostType: number, fn: () => Promise<T>): Promise<T> {
+    if (types.VisitEnterSceneRequest) {
+        const enterBody = types.VisitEnterSceneRequest.encode(types.VisitEnterSceneRequest.create({
+            host_gid: toLong(hostGid),
+            global_scene_id: GLOBAL_SCENE_RESTAURANT,
+            reason: 2,
+            host_type: hostType,
+        })).finish();
+        await network.sendMsgAsync('gamepb.visitpb.VisitService', 'EnterScene', enterBody);
+    }
+    try {
+        return await fn();
+    } finally {
+        if (types.VisitLeaveSceneRequest) {
+            const leaveBody = types.VisitLeaveSceneRequest.encode(types.VisitLeaveSceneRequest.create({
+                host_gid: toLong(hostGid),
+                global_scene_id: GLOBAL_SCENE_RESTAURANT,
+                host_type: hostType,
+            })).finish();
+            await network.sendMsgAsync('gamepb.visitpb.VisitService', 'LeaveScene', leaveBody).catch(() => {});
+        }
+    }
+}
+
 async function executeDispatchStudiesToFriends(
     selfGid: number,
     maxCount = 4,
@@ -1016,33 +1040,36 @@ async function executeDispatchStudiesToFriends(
     for (const hostGid of gids.slice(0, 40)) {
         if (dispatched.length >= maxCount) break;
         try {
-            const reply = await rpc(
-                'gamepb.restaurantpb.RestaurantStudyService',
-                'GetStudyCandidates',
-                'RestaurantGetStudyCandidatesRequest',
-                'RestaurantGetStudyCandidatesReply',
-                { host_gid: toLong(hostGid), host_type: 0 },
-            );
-            const candidates = (Array.isArray(reply?.candidates) ? [...reply.candidates] : [])
-                .sort((a: any, b: any) => toNum(b?.dish_id) - toNum(a?.dish_id));
-            const canLearn = (c: any) => {
-                if (toNum(c?.dish_id) <= 0) return false;
-                const cap = toNum(c?.proficiency_cap);
-                const total = toNum(c?.total_proficiency);
-                return cap <= 0 || total < cap;
-            };
-            const target = candidates.find((c: any) => canLearn(c) && toNum(c?.preview?.expected_proficiency) > 0)
-                || candidates.find(canLearn);
-            if (!target) continue;
-            const dishId = toNum(target.dish_id);
-            await rpc(
-                'gamepb.restaurantpb.RestaurantStudyService',
-                'DispatchStudy',
-                'RestaurantDispatchStudyRequest',
-                'RestaurantDispatchStudyReply',
-                { host_gid: toLong(hostGid), dish_id: toLong(dishId), host_type: 0 },
-            );
-            dispatched.push({ hostGid, dishId });
+            const result = await inFriendRestaurant(hostGid, 0, async () => {
+                const reply = await rpc(
+                    'gamepb.restaurantpb.RestaurantStudyService',
+                    'GetStudyCandidates',
+                    'RestaurantGetStudyCandidatesRequest',
+                    'RestaurantGetStudyCandidatesReply',
+                    { host_gid: toLong(hostGid), host_type: 0 },
+                );
+                const candidates = (Array.isArray(reply?.candidates) ? [...reply.candidates] : [])
+                    .sort((a: any, b: any) => toNum(b?.dish_id) - toNum(a?.dish_id));
+                const canLearn = (c: any) => {
+                    if (toNum(c?.dish_id) <= 0) return false;
+                    const cap = toNum(c?.proficiency_cap);
+                    const total = toNum(c?.total_proficiency);
+                    return cap <= 0 || total < cap;
+                };
+                const target = candidates.find((c: any) => canLearn(c) && toNum(c?.preview?.expected_proficiency) > 0)
+                    || candidates.find(canLearn);
+                if (!target) return null;
+                const dishId = toNum(target.dish_id);
+                await rpc(
+                    'gamepb.restaurantpb.RestaurantStudyService',
+                    'DispatchStudy',
+                    'RestaurantDispatchStudyRequest',
+                    'RestaurantDispatchStudyReply',
+                    { host_gid: toLong(hostGid), dish_id: toLong(dishId), host_type: 0 },
+                );
+                return { hostGid, dishId };
+            });
+            if (result) dispatched.push(result);
         } catch (err: any) {
             const msg = String(err?.message || '');
             // 自己派遣槽位已满时直接停止继续尝试
@@ -1849,27 +1876,36 @@ async function operate(action: string, input: any = {}): Promise<any> {
             case 'friendCleanTrash': {
                 const hostGid = toNum(input?.hostGid);
                 if (hostGid <= 0) throw new Error('缺少有效的好友 hostGid');
-                const view = await rpc(
-                    'gamepb.restaurantpb.RestaurantService',
-                    'GetRestaurantVisitorView',
-                    'RestaurantGetRestaurantVisitorViewRequest',
-                    'RestaurantGetRestaurantVisitorViewReply',
-                    { host_gid: toLong(hostGid), host_type: 0 },
-                );
-                const count = view?.restaurant ? await executeCleanTrash(view.restaurant, hostGid) : 0;
-                return { ok: true, count };
+                return inFriendRestaurant(hostGid, 0, async () => {
+                    const view = await rpc(
+                        'gamepb.restaurantpb.RestaurantService',
+                        'GetRestaurantVisitorView',
+                        'RestaurantGetRestaurantVisitorViewRequest',
+                        'RestaurantGetRestaurantVisitorViewReply',
+                        { host_gid: toLong(hostGid), host_type: 0 },
+                    );
+                    const count = view?.restaurant ? await executeCleanTrash(view.restaurant, hostGid) : 0;
+                    return { ok: true, count, message: count > 0 ? `已清理好友餐厅垃圾 ${count} 处` : '好友餐厅很干净' };
+                });
             }
             case 'friendMooch': {
                 const hostGid = toNum(input?.hostGid);
                 if (hostGid <= 0) throw new Error('缺少有效的好友 hostGid');
-                const reply = await rpc(
-                    'gamepb.restaurantpb.RestaurantSocialService',
-                    'MoochDish',
-                    'RestaurantMoochDishRequest',
-                    'RestaurantMoochDishReply',
-                    { host_gid: toLong(hostGid) },
-                );
-                return { ok: true, coin: toNum(reply?.coin), exp: toNum(reply?.exp) };
+                return inFriendRestaurant(hostGid, 0, async () => {
+                    const reply = await rpc(
+                        'gamepb.restaurantpb.RestaurantSocialService',
+                        'MoochDish',
+                        'RestaurantMoochDishRequest',
+                        'RestaurantMoochDishReply',
+                        { host_gid: toLong(hostGid) },
+                    );
+                    const coin = toNum(reply?.coin);
+                    const exp = toNum(reply?.exp);
+                    log('餐厅', `手动去好友 ${hostGid} 餐厅蹭饭获得 美食金币+${coin} 餐厅经验+${exp}`, {
+                        module: 'restaurant', event: 'restaurant_friend_mooch', result: 'ok', hostGid, coin, exp,
+                    });
+                    return { ok: true, coin, exp, message: `蹭饭成功：美食金币 +${coin}，餐厅经验 +${exp}` };
+                });
             }
             case 'recallStudy': {
                 const dispatchId = toNum(input?.dispatchId);
@@ -1892,13 +1928,13 @@ async function operate(action: string, input: any = {}): Promise<any> {
                 const hostGid = toNum(input?.hostGid);
                 const dishId = toNum(input?.dishId);
                 if (hostGid > 0 && dishId > 0) {
-                    const reply = await rpc(
+                    const reply = await inFriendRestaurant(hostGid, 0, () => rpc(
                         'gamepb.restaurantpb.RestaurantStudyService',
                         'DispatchStudy',
                         'RestaurantDispatchStudyRequest',
                         'RestaurantDispatchStudyReply',
                         { host_gid: toLong(hostGid), dish_id: toLong(dishId), host_type: 0 },
-                    );
+                    ));
                     log('餐厅', `派遣前往好友 ${hostGid} 餐厅偷师菜品 #${dishId}`, { module: 'restaurant', event: 'restaurant_study_dispatch', result: 'ok', hostGid, dishId });
                     return { ok: true, reply, message: `已派往好友 ${hostGid} 偷师菜品 #${dishId}` };
                 }
@@ -2717,50 +2753,52 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                     const hostGid = gids[nextFriendIndex % gids.length];
                     nextFriendIndex += 1;
                     try {
-                        const view = await rpc(
-                            'gamepb.restaurantpb.RestaurantService',
-                            'GetRestaurantVisitorView',
-                            'RestaurantGetRestaurantVisitorViewRequest',
-                            'RestaurantGetRestaurantVisitorViewReply',
-                            { host_gid: toLong(hostGid), host_type: 0 },
-                        );
-                        const friendRest = view?.restaurant;
-                        if (!friendRest) continue;
+                        await inFriendRestaurant(hostGid, 0, async () => {
+                            const view = await rpc(
+                                'gamepb.restaurantpb.RestaurantService',
+                                'GetRestaurantVisitorView',
+                                'RestaurantGetRestaurantVisitorViewRequest',
+                                'RestaurantGetRestaurantVisitorViewReply',
+                                { host_gid: toLong(hostGid), host_type: 0 },
+                            );
+                            const friendRest = view?.restaurant;
+                            if (!friendRest) return;
 
-                        if (auto.restaurant_friend_clean === true) {
-                            const cleaned = await executeCleanTrash(friendRest, hostGid);
-                            if (cleaned > 0) {
-                                log('餐厅', `帮好友 ${hostGid} 清理餐厅垃圾 ${cleaned} 处`, { module: 'restaurant', event: 'restaurant_friend_clean', result: 'ok', hostGid, count: cleaned });
-                            }
-                        }
-                        if (auto.restaurant_friend_mooch === true) {
-                            try {
-                                const mooch = await rpc(
-                                    'gamepb.restaurantpb.RestaurantSocialService',
-                                    'MoochDish',
-                                    'RestaurantMoochDishRequest',
-                                    'RestaurantMoochDishReply',
-                                    { host_gid: toLong(hostGid) },
-                                );
-                                const coin = toNum(mooch?.coin);
-                                const exp = toNum(mooch?.exp);
-                                if (coin > 0 || exp > 0) {
-                                    log('餐厅', `在好友 ${hostGid} 餐厅蹭饭获得 金币+${coin} 经验+${exp}`, { module: 'restaurant', event: 'restaurant_friend_mooch', result: 'ok', hostGid, coin, exp });
-                                    recordRestaurantOperation({
-                                        action: 'friendMooch',
-                                        label: `好友 ${hostGid} 餐厅蹭饭`,
-                                        completed: 1,
-                                        costs: [],
-                                        rewards: [
-                                            ...(coin > 0 ? [{ id: 1034, name: '美食金币', count: coin }] : []),
-                                            ...(exp > 0 ? [{ id: 1104, name: '餐厅经验', count: exp }] : []),
-                                        ],
-                                    });
+                            if (auto.restaurant_friend_clean === true) {
+                                const cleaned = await executeCleanTrash(friendRest, hostGid);
+                                if (cleaned > 0) {
+                                    log('餐厅', `帮好友 ${hostGid} 清理餐厅垃圾 ${cleaned} 处`, { module: 'restaurant', event: 'restaurant_friend_clean', result: 'ok', hostGid, count: cleaned });
                                 }
-                            } catch {
-                                // Mooch limits or guard catches are expected occasionally.
                             }
-                        }
+                            if (auto.restaurant_friend_mooch === true) {
+                                try {
+                                    const mooch = await rpc(
+                                        'gamepb.restaurantpb.RestaurantSocialService',
+                                        'MoochDish',
+                                        'RestaurantMoochDishRequest',
+                                        'RestaurantMoochDishReply',
+                                        { host_gid: toLong(hostGid) },
+                                    );
+                                    const coin = toNum(mooch?.coin);
+                                    const exp = toNum(mooch?.exp);
+                                    if (coin > 0 || exp > 0) {
+                                        log('餐厅', `在好友 ${hostGid} 餐厅蹭饭获得 金币+${coin} 经验+${exp}`, { module: 'restaurant', event: 'restaurant_friend_mooch', result: 'ok', hostGid, coin, exp });
+                                        recordRestaurantOperation({
+                                            action: 'friendMooch',
+                                            label: `好友 ${hostGid} 餐厅蹭饭`,
+                                            completed: 1,
+                                            costs: [],
+                                            rewards: [
+                                                ...(coin > 0 ? [{ id: 1034, name: '美食金币', count: coin }] : []),
+                                                ...(exp > 0 ? [{ id: 1104, name: '餐厅经验', count: exp }] : []),
+                                            ],
+                                        });
+                                    }
+                                } catch {
+                                    // Mooch limits or guard catches are expected occasionally.
+                                }
+                            }
+                        });
                     } catch {
                         // Skip inaccessible friend restaurants.
                     }
