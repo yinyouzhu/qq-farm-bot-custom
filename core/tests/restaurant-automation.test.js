@@ -44,6 +44,14 @@ test('restaurantpb proto types load and round-trip scene ext data', async () => 
     assert.equal(decodedExt.restaurant.open_orders.length, 1);
     assert.equal(Number(decodedExt.restaurant.open_orders[0].order_id), 5001);
     assert.equal(decodedExt.restaurant.social.trashes.length, 1);
+
+    const studyBytes = types.RestaurantGetStudyDispatchesReply.encode(types.RestaurantGetStudyDispatchesReply.create({
+        records: [{ dispatch_id: 7001, host_gid: 10002, dish_id: 101, plan_study_sec: 3600, learned_sec: 3600 }],
+        has_red_dot: true,
+    })).finish();
+    const decodedStudy = types.RestaurantGetStudyDispatchesReply.decode(studyBytes);
+    assert.equal(decodedStudy.records.length, 1);
+    assert.equal(Number(decodedStudy.records[0].dispatch_id), 7001);
 });
 
 test('restaurant automation defaults and setting normalization', () => {

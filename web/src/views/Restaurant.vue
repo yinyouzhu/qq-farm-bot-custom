@@ -57,6 +57,21 @@ interface RestaurantSnapshot {
     claimed: boolean
     shared: boolean
   }
+  studyDispatches?: Array<{
+    dispatchId: number
+    state: number
+    hostGid: number
+    dishId: number
+    startAt: number
+    learnedSec: number
+    planStudySec: number
+    expectedProficiency: number
+    gainedProficiency: number
+    recallReadyAt: number
+    endReason: number
+    completed: boolean
+    canRecall: boolean
+  }>
 }
 
 const accountStore = useAccountStore()
@@ -108,14 +123,14 @@ async function fetchSnapshot() {
   }
 }
 
-async function runAction(action: string) {
+async function runAction(action: string, payload: Record<string, any> = {}) {
   if (!currentAccountId.value || actionBusy.value)
     return
   actionBusy.value = action
   actionNotice.value = ''
   errorMsg.value = ''
   try {
-    const res = await api.post(`/api/restaurant/${action}`, {})
+    const res = await api.post(`/api/restaurant/${action}`, payload)
     if (res.data?.ok) {
       actionNotice.value = res.data?.data?.message || '操作已完成'
       await fetchSnapshot()
@@ -252,6 +267,24 @@ onMounted(() => {
         >
           {{ snapshot.dailyShare?.claimed ? '每日分享已领' : '领取每日分享' }}
         </BaseButton>
+        <BaseButton
+          size="sm"
+          variant="secondary"
+          :loading="actionBusy === 'dispatchStudy'"
+          :disabled="!!actionBusy || (snapshot.studyDispatches?.length || 0) > 0"
+          @click="runAction('dispatchStudy')"
+        >
+          自动偷师一次
+        </BaseButton>
+        <BaseButton
+          size="sm"
+          variant="secondary"
+          :loading="actionBusy === 'recallStudy'"
+          :disabled="!!actionBusy || !snapshot.studyDispatches?.some(d => d.completed)"
+          @click="runAction('recallStudy')"
+        >
+          召回已完成偷师
+        </BaseButton>
       </div>
 
       <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
@@ -285,6 +318,39 @@ onMounted(() => {
                 :style="{ width: `${slot.capacity > 0 ? Math.min(100, Math.round((slot.remaining / slot.capacity) * 100)) : 0}%` }"
               />
             </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
+        <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
+          偷师派遣（{{ snapshot.studyDispatches?.length || 0 }}）
+        </h3>
+        <div v-if="!snapshot.studyDispatches?.length" class="text-xs text-gray-500 dark:text-gray-400">
+          当前没有进行中的偷师派遣。
+        </div>
+        <div v-else class="grid gap-2 sm:grid-cols-2">
+          <div
+            v-for="item in snapshot.studyDispatches"
+            :key="item.dispatchId"
+            class="flex items-center justify-between gap-2 border border-gray-200 rounded-lg px-3 py-2 text-xs dark:border-gray-700"
+          >
+            <div>
+              <div class="font-medium text-gray-800 dark:text-gray-200">
+                好友 {{ item.hostGid }} · 菜品 #{{ item.dishId }}
+              </div>
+              <div class="mt-0.5 text-gray-500 dark:text-gray-400">
+                进度 {{ item.learnedSec }}s / {{ item.planStudySec }}s · 熟练度 {{ item.gainedProficiency }} / {{ item.expectedProficiency }}
+              </div>
+            </div>
+            <BaseButton
+              size="sm"
+              variant="secondary"
+              :disabled="!!actionBusy || !item.canRecall"
+              @click="runAction('recallStudy', { dispatchId: item.dispatchId })"
+            >
+              {{ item.completed ? '召回领奖' : '召回' }}
+            </BaseButton>
           </div>
         </div>
       </div>

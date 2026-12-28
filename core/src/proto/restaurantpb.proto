@@ -210,3 +210,74 @@ message MoochDishReply {
     int64 exp = 9;
     int64 weight_id = 10;
 }
+
+message StudyPreview {
+    int64 plan_study_sec = 1;
+    int64 expected_proficiency = 2;
+    corepb.Item max_tuition = 3;
+}
+
+message StudyCandidate {
+    int64 dish_id = 1;
+    int64 total_proficiency = 2;
+    int64 proficiency_cap = 3;
+    StudyPreview preview = 4;
+    bool is_my_cuisine = 5;
+    corepb.Item saved_cost = 6;
+}
+
+message GetStudyCandidatesRequest {
+    int64 host_gid = 1;
+    int32 host_type = 2;
+}
+
+message GetStudyCandidatesReply {
+    repeated StudyCandidate candidates = 1;
+}
+
+message DispatchStudyRequest {
+    int64 host_gid = 1;
+    int64 dish_id = 2;
+    int32 host_type = 3;
+}
+
+message DispatchStudyReply {
+    int64 dispatch_id = 1;
+    StudyPreview preview = 2;
+    int64 protection_end_at = 3;
+    int64 recall_ready_at = 4;
+}
+
+message RecallStudyRequest {
+    int64 dispatch_id = 1;
+}
+
+message RecallStudyReply {
+    int32 end_reason = 1;
+    int64 learned_sec = 2;
+}
+
+message StudyDispatchView {
+    int64 dispatch_id = 1;
+    int32 state = 2;
+    int64 host_gid = 3;
+    int64 dish_id = 4;
+    int64 start_at = 5;
+    int64 learned_sec = 6;
+    int64 plan_study_sec = 7;
+    int64 protection_end_at = 8;
+    int64 expected_proficiency = 9;
+    int64 pending_proficiency = 10;
+    int64 gained_proficiency = 11;
+    int64 recall_ready_at = 12;
+    corepb.Item tuition = 13;
+    int32 end_reason = 14;
+    int32 host_type = 15;
+}
+
+message GetStudyDispatchesRequest {}
+
+message GetStudyDispatchesReply {
+    repeated StudyDispatchView records = 1;
+    bool has_red_dot = 2;
+}

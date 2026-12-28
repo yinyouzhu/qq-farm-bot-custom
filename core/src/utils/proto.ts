@@ -97,6 +97,14 @@ async function loadProto(): Promise<void> {
         'GetRestaurantVisitorViewReply',
         'MoochDishRequest',
         'MoochDishReply',
+        'GetStudyCandidatesRequest',
+        'GetStudyCandidatesReply',
+        'DispatchStudyRequest',
+        'DispatchStudyReply',
+        'RecallStudyRequest',
+        'RecallStudyReply',
+        'GetStudyDispatchesRequest',
+        'GetStudyDispatchesReply',
     ]) {
         types[`Restaurant${name}`] = root.lookupType(`gamepb.restaurantpb.${name}`);
     }

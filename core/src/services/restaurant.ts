@@ -31,6 +31,8 @@ function getRoutineState(): { doneToday: boolean; nextCheckAt: number } {
         || auto.restaurant_clean_trash === true
         || auto.restaurant_claim_wage === true
         || auto.restaurant_share === true
+        || auto.restaurant_study_recall === true
+        || auto.restaurant_study_dispatch === true
         || (auto.restaurant_friend_enabled === true && (auto.restaurant_friend_clean === true || auto.restaurant_friend_mooch === true));
     if (!anySubOn) {
         return { doneToday: true, nextCheckAt: Infinity };
@@ -101,7 +103,7 @@ function mapSlotDto(slot: any, kind: 'main' | 'side') {
     };
 }
 
-function normalizeRestaurantSnapshot(restaurant: any, employ: any) {
+function normalizeRestaurantSnapshot(restaurant: any, employ: any, studyDispatchesReply: any = null) {
     const nowMs = Date.now();
     const profile = restaurant?.profile || {};
     const mainSlots = (Array.isArray(restaurant?.dish_slots?.main_slot) ? restaurant.dish_slots.main_slot : []).map((s: any) => mapSlotDto(s, 'main'));
@@ -144,6 +146,31 @@ function normalizeRestaurantSnapshot(restaurant: any, employ: any) {
     }));
     const shareInfo = network.getDailyShareInfo(RESTAURANT_DAY_SHARE_ID);
     const offline = restaurant?.offline_settlement || null;
+    const nowSec = Math.floor(nowMs / 1000);
+    const studyDispatches = (Array.isArray(studyDispatchesReply?.records) ? studyDispatchesReply.records : []).map((r: any) => {
+        const startAt = toNum(r?.start_at);
+        const planSec = toNum(r?.plan_study_sec);
+        const learnedSec = toNum(r?.learned_sec);
+        const endReason = toNum(r?.end_reason);
+        const recallReadyAt = toNum(r?.recall_ready_at);
+        const completed = endReason > 0 || (planSec > 0 && (learnedSec >= planSec || (startAt > 0 && nowSec >= startAt + planSec)));
+        const canRecall = completed || (recallReadyAt > 0 && nowSec >= recallReadyAt);
+        return {
+            dispatchId: toNum(r?.dispatch_id),
+            state: toNum(r?.state),
+            hostGid: toNum(r?.host_gid),
+            dishId: toNum(r?.dish_id),
+            startAt,
+            learnedSec,
+            planStudySec: planSec,
+            expectedProficiency: toNum(r?.expected_proficiency),
+            gainedProficiency: toNum(r?.gained_proficiency),
+            recallReadyAt,
+            endReason,
+            completed,
+            canRecall,
+        };
+    });
 
     return {
         unlocked: true,
@@ -175,10 +202,11 @@ function normalizeRestaurantSnapshot(restaurant: any, employ: any) {
             claimed: shareInfo.claimed === true,
             shared: BigInt(shareInfo.shareCount || 0) > 0n,
         },
+        studyDispatches,
     };
 }
 
-async function fetchRestaurantAndEmploy(initialRestaurant: any = null): Promise<{ restaurant: any; employ: any }> {
+async function fetchRestaurantAndEmploy(initialRestaurant: any = null): Promise<{ restaurant: any; employ: any; studyDispatches: any }> {
     let restaurant = initialRestaurant;
     if (!restaurant) {
         const reply = await rpc(
@@ -197,7 +225,14 @@ async function fetchRestaurantAndEmploy(initialRestaurant: any = null): Promise<
         'RestaurantGetEmployOverviewResponse',
         {},
     ).catch(() => null);
-    return { restaurant, employ };
+    const studyDispatches = await rpc(
+        'gamepb.restaurantpb.RestaurantStudyService',
+        'GetStudyDispatches',
+        'RestaurantGetStudyDispatchesRequest',
+        'RestaurantGetStudyDispatchesReply',
+        {},
+    ).catch(() => null);
+    return { restaurant, employ, studyDispatches };
 }
 
 async function getSnapshot(): Promise<any> {
@@ -208,11 +243,11 @@ async function getSnapshot(): Promise<any> {
         };
     }
     return inRestaurantScene(async (initialRestaurant: any) => {
-        const { restaurant, employ } = await fetchRestaurantAndEmploy(initialRestaurant);
+        const { restaurant, employ, studyDispatches } = await fetchRestaurantAndEmploy(initialRestaurant);
         if (!restaurant) {
             return { unlocked: true, empty: true, reason: '暂未获取到餐厅数据，请确认已在游戏内创建餐厅' };
         }
-        return normalizeRestaurantSnapshot(restaurant, employ);
+        return normalizeRestaurantSnapshot(restaurant, employ, studyDispatches);
     });
 }
 
@@ -308,12 +343,71 @@ async function executeDailyShare(): Promise<boolean> {
     return true;
 }
 
+async function isStudyCompleted(record: any, nowSec = Math.floor(Date.now() / 1000)): Promise<boolean> {
+    const endReason = toNum(record?.end_reason);
+    const planSec = toNum(record?.plan_study_sec);
+    const learnedSec = toNum(record?.learned_sec);
+    const startAt = toNum(record?.start_at);
+    return endReason > 0 || (planSec > 0 && (learnedSec >= planSec || (startAt > 0 && nowSec >= startAt + planSec)));
+}
+
+async function executeRecallCompletedStudies(studyDispatches: any): Promise<number> {
+    const records = Array.isArray(studyDispatches?.records) ? studyDispatches.records : [];
+    const nowSec = Math.floor(Date.now() / 1000);
+    let recalled = 0;
+    for (const record of records) {
+        const dispatchId = toNum(record?.dispatch_id);
+        if (dispatchId <= 0) continue;
+        if (!(await isStudyCompleted(record, nowSec))) continue;
+        await rpc(
+            'gamepb.restaurantpb.RestaurantStudyService',
+            'RecallStudy',
+            'RestaurantRecallStudyRequest',
+            'RestaurantRecallStudyReply',
+            { dispatch_id: toLong(dispatchId) },
+        );
+        recalled += 1;
+    }
+    return recalled;
+}
+
+async function executeDispatchStudyToFriends(selfGid: number): Promise<{ hostGid: number; dishId: number } | null> {
+    const gids: number[] = (getKnownFriendGids() || []).map(toNum).filter((g: number) => g > 0 && g !== selfGid);
+    for (const hostGid of gids.slice(0, 10)) {
+        try {
+            const reply = await rpc(
+                'gamepb.restaurantpb.RestaurantStudyService',
+                'GetStudyCandidates',
+                'RestaurantGetStudyCandidatesRequest',
+                'RestaurantGetStudyCandidatesReply',
+                { host_gid: toLong(hostGid), host_type: 1 },
+            );
+            const candidates = Array.isArray(reply?.candidates) ? reply.candidates : [];
+            const target = candidates.find((c: any) => toNum(c?.dish_id) > 0 && toNum(c?.total_proficiency) < toNum(c?.proficiency_cap) && toNum(c?.preview?.expected_proficiency) > 0)
+                || candidates.find((c: any) => toNum(c?.dish_id) > 0 && toNum(c?.total_proficiency) < toNum(c?.proficiency_cap));
+            if (!target) continue;
+            const dishId = toNum(target.dish_id);
+            await rpc(
+                'gamepb.restaurantpb.RestaurantStudyService',
+                'DispatchStudy',
+                'RestaurantDispatchStudyRequest',
+                'RestaurantDispatchStudyReply',
+                { host_gid: toLong(hostGid), dish_id: toLong(dishId), host_type: 1 },
+            );
+            return { hostGid, dishId };
+        } catch {
+            // Try next friend if current host is full/unavailable.
+        }
+    }
+    return null;
+}
+
 async function operate(action: string, input: any = {}): Promise<any> {
     if (!isUnlocked()) {
         throw new Error('餐厅尚未解锁，请先在游戏中开启餐厅');
     }
     return inRestaurantScene(async (initialRestaurant: any) => {
-        const { restaurant, employ } = await fetchRestaurantAndEmploy(initialRestaurant);
+        const { restaurant, employ, studyDispatches } = await fetchRestaurantAndEmploy(initialRestaurant);
         const userState = network.getUserState();
 
         switch (action) {
@@ -380,6 +474,48 @@ async function operate(action: string, input: any = {}): Promise<any> {
                 );
                 return { ok: true, coin: toNum(reply?.coin), exp: toNum(reply?.exp) };
             }
+            case 'recallStudy': {
+                const dispatchId = toNum(input?.dispatchId);
+                if (dispatchId > 0) {
+                    const reply = await rpc(
+                        'gamepb.restaurantpb.RestaurantStudyService',
+                        'RecallStudy',
+                        'RestaurantRecallStudyRequest',
+                        'RestaurantRecallStudyReply',
+                        { dispatch_id: toLong(dispatchId) },
+                    );
+                    log('餐厅', `手动召回偷师派遣 #${dispatchId}`, { module: 'restaurant', event: 'restaurant_study_recall', result: 'ok', dispatchId });
+                    return { ok: true, count: 1, reply, message: `已召回偷师派遣 #${dispatchId}` };
+                }
+                const count = studyDispatches ? await executeRecallCompletedStudies(studyDispatches) : 0;
+                if (count > 0) log('餐厅', `召回已完成偷师 ${count} 项`, { module: 'restaurant', event: 'restaurant_study_recall', result: 'ok', count });
+                return { ok: true, count, message: count > 0 ? `已召回 ${count} 项已完成偷师` : '暂无已完成的偷师派遣' };
+            }
+            case 'dispatchStudy': {
+                const hostGid = toNum(input?.hostGid);
+                const dishId = toNum(input?.dishId);
+                if (hostGid > 0 && dishId > 0) {
+                    const reply = await rpc(
+                        'gamepb.restaurantpb.RestaurantStudyService',
+                        'DispatchStudy',
+                        'RestaurantDispatchStudyRequest',
+                        'RestaurantDispatchStudyReply',
+                        { host_gid: toLong(hostGid), dish_id: toLong(dishId), host_type: 1 },
+                    );
+                    log('餐厅', `派遣前往好友 ${hostGid} 餐厅偷师菜品 #${dishId}`, { module: 'restaurant', event: 'restaurant_study_dispatch', result: 'ok', hostGid, dishId });
+                    return { ok: true, reply, message: `已派往好友 ${hostGid} 偷师菜品 #${dishId}` };
+                }
+                const activeCount = Array.isArray(studyDispatches?.records) ? studyDispatches.records.length : 0;
+                if (activeCount > 0) {
+                    return { ok: true, message: '当前已有进行中的偷师派遣，请等待完成或先召回' };
+                }
+                const dispatched = await executeDispatchStudyToFriends(toNum(userState.gid));
+                if (dispatched) {
+                    log('餐厅', `派遣前往好友 ${dispatched.hostGid} 餐厅偷师菜品 #${dispatched.dishId}`, { module: 'restaurant', event: 'restaurant_study_dispatch', result: 'ok', ...dispatched });
+                    return { ok: true, ...dispatched, message: `已派往好友 ${dispatched.hostGid} 偷师菜品 #${dispatched.dishId}` };
+                }
+                return { ok: true, message: '暂无可偷师的好友菜品' };
+            }
             default:
                 throw new Error(`未知的餐厅操作: ${action}`);
         }
@@ -401,7 +537,7 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
 
     try {
         await inRestaurantScene(async (initialRestaurant: any) => {
-            const { restaurant, employ } = await fetchRestaurantAndEmploy(initialRestaurant);
+            const { restaurant, employ, studyDispatches } = await fetchRestaurantAndEmploy(initialRestaurant);
             if (!restaurant) return;
 
             const userState = network.getUserState();
@@ -446,6 +582,32 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                     }
                 } catch {
                     // Ignore unavailable daily share.
+                }
+            }
+
+            let remainingStudyRecords = Array.isArray(studyDispatches?.records) ? studyDispatches.records.length : 0;
+            if (auto.restaurant_study_recall === true && remainingStudyRecords > 0) {
+                try {
+                    const recalled = await executeRecallCompletedStudies(studyDispatches);
+                    if (recalled > 0) {
+                        remainingStudyRecords = Math.max(0, remainingStudyRecords - recalled);
+                        log('餐厅', `自动召回已完成偷师 ${recalled} 项`, { module: 'restaurant', event: 'restaurant_study_recall', result: 'ok', count: recalled });
+                    }
+                } catch {
+                    // Ignore recall errors.
+                }
+            }
+
+            if (auto.restaurant_study_dispatch === true && remainingStudyRecords === 0) {
+                try {
+                    const dispatched = await executeDispatchStudyToFriends(toNum(userState.gid));
+                    if (dispatched) {
+                        log('餐厅', `自动派遣前往好友 ${dispatched.hostGid} 餐厅偷师菜品 #${dispatched.dishId}`, {
+                            module: 'restaurant', event: 'restaurant_study_dispatch', result: 'ok', ...dispatched,
+                        });
+                    }
+                } catch {
+                    // Ignore dispatch errors.
                 }
             }
 

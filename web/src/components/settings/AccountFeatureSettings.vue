@@ -1151,6 +1151,16 @@ watch(() => props.currentAccountId, loadQixiFriends)
                     :disabled="saving || automation.automation.restaurant_enabled !== true || automation.automation.restaurant_friend_enabled !== true"
                     label="好友餐厅自动蹭饭"
                   />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_study_recall"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动召回已完成偷师"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_study_dispatch"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动派去好友餐厅偷师"
+                  />
                 </div>
                 <div class="max-w-xs">
                   <BaseInput

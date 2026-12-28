@@ -52,6 +52,8 @@ const defaultAutomation = {
   restaurant_friend_enabled: false,
   restaurant_friend_clean: true,
   restaurant_friend_mooch: false,
+  restaurant_study_recall: true,
+  restaurant_study_dispatch: false,
   restaurant_check_minutes: 5,
   qixi_bridge_build: false,
   qixi_sachet_gift: false,
