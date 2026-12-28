@@ -1,7 +1,7 @@
 import type { RestaurantAutomationConfig } from '../config/restaurant-automation';
 export {};
 
-const { getAutomation } = require('../models/store');
+const { getAutomation, getKnownFriendGids } = require('../models/store');
 const network = require('../utils/network');
 const { types } = require('../utils/proto');
 const { log, toNum, toLong } = require('../utils/utils');
@@ -9,10 +9,13 @@ const { runExclusiveAutomationTask } = require('./automation-lock');
 const { runWithSendContext } = require('./ranch/context');
 
 const GLOBAL_SCENE_RESTAURANT = 3;
+const RESTAURANT_DAY_SHARE_ID = 204;
+const RESTAURANT_DAY_SHARE_DOC_ID = 2101;
 const SCENE_REENTRY_MS = 20_000;
 
 let nextCheckAt = 0;
 let starvedSince = 0;
+let nextFriendIndex = 0;
 
 function isUnlocked(): boolean {
     return network.getUserState().unlockedSceneIds.includes(GLOBAL_SCENE_RESTAURANT);
@@ -26,7 +29,9 @@ function getRoutineState(): { doneToday: boolean; nextCheckAt: number } {
     const anySubOn = auto.restaurant_restock === true
         || auto.restaurant_process_orders === true
         || auto.restaurant_clean_trash === true
-        || auto.restaurant_claim_wage === true;
+        || auto.restaurant_claim_wage === true
+        || auto.restaurant_share === true
+        || (auto.restaurant_friend_enabled === true && (auto.restaurant_friend_clean === true || auto.restaurant_friend_mooch === true));
     if (!anySubOn) {
         return { doneToday: true, nextCheckAt: Infinity };
     }
@@ -39,9 +44,13 @@ async function rpc(service: string, method: string, reqType: string, replyType: 
     return types[replyType].decode(reply.body);
 }
 
-async function inRestaurantScene(fn: (initialRestaurant: any) => Promise<void>): Promise<void> {
-    await runExclusiveAutomationTask('restaurant.scene', async () => {
-        if (!isUnlocked()) return;
+async function inRestaurantScene<T>(fn: (initialRestaurant: any) => Promise<T>): Promise<T> {
+    return runExclusiveAutomationTask('restaurant.scene', async () => {
+        if (!isUnlocked()) {
+            const err: any = new Error('餐厅尚未解锁，请先在游戏中开启餐厅');
+            err.code = 'RESTAURANT_LOCKED';
+            throw err;
+        }
         const previous = network.getUserState().globalSceneId;
         const socket = network.getWs();
         try {
@@ -53,7 +62,7 @@ async function inRestaurantScene(fn: (initialRestaurant: any) => Promise<void>):
                     initialRestaurant = ext?.restaurant || null;
                 }
             }
-            await fn(initialRestaurant);
+            return await fn(initialRestaurant);
         } finally {
             if (previous !== GLOBAL_SCENE_RESTAURANT && network.getWs() === socket) {
                 try {
@@ -80,6 +89,303 @@ function collectRestockableSlots(dishSlots: any): any[] {
     });
 }
 
+function mapSlotDto(slot: any, kind: 'main' | 'side') {
+    return {
+        slotId: toNum(slot?.slot_id),
+        kind,
+        unlocked: slot?.unlocked === true,
+        slotType: toNum(slot?.slot_type),
+        dishId: toNum(slot?.dish_id),
+        remaining: toNum(slot?.remaining),
+        capacity: toNum(slot?.capacity),
+    };
+}
+
+function normalizeRestaurantSnapshot(restaurant: any, employ: any) {
+    const nowMs = Date.now();
+    const profile = restaurant?.profile || {};
+    const mainSlots = (Array.isArray(restaurant?.dish_slots?.main_slot) ? restaurant.dish_slots.main_slot : []).map((s: any) => mapSlotDto(s, 'main'));
+    const sideSlots = (Array.isArray(restaurant?.dish_slots?.side_slot) ? restaurant.dish_slots.side_slot : []).map((s: any) => mapSlotDto(s, 'side'));
+    const openOrders = (Array.isArray(restaurant?.open_orders) ? restaurant.open_orders : []).map((o: any) => {
+        const checkoutAtMs = toNum(o?.checkout_at_ms);
+        return {
+            orderId: toNum(o?.order_id),
+            placeId: toNum(o?.place_id),
+            mainDishId: toNum(o?.main_dish_id),
+            sideDishId: toNum(o?.side_dish_id),
+            createdAtMs: toNum(o?.created_at_ms),
+            checkoutAtMs,
+            ready: checkoutAtMs > 0 && checkoutAtMs <= nowMs,
+        };
+    });
+    const trashes = (Array.isArray(restaurant?.social?.trashes) ? restaurant.social.trashes : []).map((t: any) => ({
+        trashId: toNum(t?.trash_id),
+        placerGid: toNum(t?.placer_gid),
+    }));
+    const staffs = (Array.isArray(restaurant?.staffs) ? restaurant.staffs : []).map((s: any) => ({
+        staffId: toNum(s?.staff_id),
+        job: toNum(s?.job),
+        endAt: toNum(s?.end_at),
+        cfgId: toNum(s?.cfg_id),
+        employmentId: toNum(s?.employment_id),
+    }));
+    const history = (Array.isArray(employ?.employee_state?.history) ? employ.employee_state.history : []).map((e: any) => ({
+        employmentId: toNum(e?.employment_id),
+        actualWage: toNum(e?.actual_wage),
+        settledWage: toNum(e?.settled_wage),
+        endAt: toNum(e?.end_at),
+        status: toNum(e?.status),
+    }));
+    const activeEmploy = (Array.isArray(employ?.employee_state?.active) ? employ.employee_state.active : []).map((e: any) => ({
+        employmentId: toNum(e?.employment_id),
+        expectWage: toNum(e?.expect_wage),
+        endAt: toNum(e?.end_at),
+        status: toNum(e?.status),
+    }));
+    const shareInfo = network.getDailyShareInfo(RESTAURANT_DAY_SHARE_ID);
+    const offline = restaurant?.offline_settlement || null;
+
+    return {
+        unlocked: true,
+        profile: {
+            name: String(profile?.name || '我的餐厅'),
+            level: toNum(profile?.level),
+            exp: toNum(profile?.exp),
+            characterId: toNum(profile?.character_id),
+        },
+        status: toNum(restaurant?.status),
+        slots: [...mainSlots, ...sideSlots],
+        openOrders,
+        trashes,
+        staffs,
+        employeeState: {
+            hireState: toNum(employ?.employee_state?.hire_state),
+            active: activeEmploy,
+            claimableWageIds: history.filter((e: any) => e.employmentId > 0 && e.actualWage > 0 && e.settledWage <= 0).map((e: any) => e.employmentId),
+        },
+        offlineSettlement: offline ? {
+            offlineSeconds: toNum(offline.offline_seconds),
+            mainSoldCount: toNum(offline.main_sold_count),
+            sideSoldCount: toNum(offline.side_sold_count),
+            coin: toNum(offline.coin),
+            exp: toNum(offline.exp),
+        } : null,
+        dailyShare: {
+            shareId: RESTAURANT_DAY_SHARE_ID,
+            claimed: shareInfo.claimed === true,
+            shared: BigInt(shareInfo.shareCount || 0) > 0n,
+        },
+    };
+}
+
+async function fetchRestaurantAndEmploy(initialRestaurant: any = null): Promise<{ restaurant: any; employ: any }> {
+    let restaurant = initialRestaurant;
+    if (!restaurant) {
+        const reply = await rpc(
+            'gamepb.restaurantpb.RestaurantService',
+            'GetRestaurant',
+            'RestaurantGetRestaurantRequest',
+            'RestaurantGetRestaurantReply',
+            {},
+        );
+        restaurant = reply?.restaurant || null;
+    }
+    const employ = await rpc(
+        'gamepb.restaurantpb.RestaurantStaffService',
+        'GetEmployOverview',
+        'RestaurantGetEmployOverviewRequest',
+        'RestaurantGetEmployOverviewResponse',
+        {},
+    ).catch(() => null);
+    return { restaurant, employ };
+}
+
+async function getSnapshot(): Promise<any> {
+    if (!isUnlocked()) {
+        return {
+            unlocked: false,
+            reason: '餐厅尚未解锁，请先在游戏中开启餐厅（场景 3）',
+        };
+    }
+    return inRestaurantScene(async (initialRestaurant: any) => {
+        const { restaurant, employ } = await fetchRestaurantAndEmploy(initialRestaurant);
+        if (!restaurant) {
+            return { unlocked: true, empty: true, reason: '暂未获取到餐厅数据，请确认已在游戏内创建餐厅' };
+        }
+        return normalizeRestaurantSnapshot(restaurant, employ);
+    });
+}
+
+async function executeCleanTrash(restaurant: any, hostGid: number | string): Promise<number> {
+    const trashes = Array.isArray(restaurant?.social?.trashes) ? restaurant.social.trashes : [];
+    const trashIds = trashes.map((t: any) => toNum(t?.trash_id)).filter((id: number) => id > 0);
+    if (trashIds.length === 0) return 0;
+    await rpc(
+        'gamepb.restaurantpb.RestaurantSocialService',
+        'CleanTrash',
+        'RestaurantCleanTrashRequest',
+        'RestaurantCleanTrashReply',
+        { host_gid: toLong(hostGid), trash_ids: trashIds.map(toLong) },
+    );
+    return trashIds.length;
+}
+
+async function executeProcessOrders(restaurant: any): Promise<number> {
+    const nowMs = Date.now();
+    const openOrders = Array.isArray(restaurant?.open_orders) ? restaurant.open_orders : [];
+    const readyOrderIds = openOrders
+        .filter((o: any) => {
+            const orderId = toNum(o?.order_id);
+            const checkoutAt = toNum(o?.checkout_at_ms);
+            return orderId > 0 && checkoutAt > 0 && checkoutAt <= nowMs;
+        })
+        .map((o: any) => toNum(o.order_id));
+    if (readyOrderIds.length === 0) return 0;
+    const orderReply = await rpc(
+        'gamepb.restaurantpb.RestaurantOrderService',
+        'ProcessOrders',
+        'RestaurantProcessOrdersRequest',
+        'RestaurantProcessOrdersReply',
+        {
+            orders: [],
+            checkout_order_ids: readyOrderIds.map(toLong),
+            timestamp: toLong(nowMs),
+        },
+    );
+    if (orderReply?.dish_slots) {
+        restaurant.dish_slots = orderReply.dish_slots;
+    }
+    return readyOrderIds.length;
+}
+
+async function executeRestockAll(restaurant: any): Promise<number> {
+    const needRestock = collectRestockableSlots(restaurant?.dish_slots);
+    if (needRestock.length === 0) return 0;
+    await rpc(
+        'gamepb.restaurantpb.RestaurantRecipeService',
+        'RestockDish',
+        'RestaurantRestockDishRequest',
+        'RestaurantRestockDishReply',
+        { all: {} },
+    );
+    return needRestock.length;
+}
+
+async function executeClaimWage(employ: any): Promise<number> {
+    const history = Array.isArray(employ?.employee_state?.history) ? employ.employee_state.history : [];
+    const claimableIds = history
+        .filter((e: any) => toNum(e?.employment_id) > 0 && toNum(e?.actual_wage) > 0 && toNum(e?.settled_wage) <= 0)
+        .map((e: any) => toNum(e.employment_id));
+    if (claimableIds.length === 0) return 0;
+    await rpc(
+        'gamepb.restaurantpb.RestaurantStaffService',
+        'ClaimWage',
+        'RestaurantClaimWageRequest',
+        'RestaurantClaimWageResponse',
+        { employment_ids: claimableIds.map(toLong) },
+    );
+    return claimableIds.length;
+}
+
+async function executeDailyShare(): Promise<boolean> {
+    const info = network.getDailyShareInfo(RESTAURANT_DAY_SHARE_ID);
+    if (info.claimed) return false;
+    if (BigInt(info.shareCount || 0) <= 0n) {
+        const canReply = await rpc('gamepb.sharepb.ShareService', 'CheckCanShare', 'CheckCanShareRequest', 'CheckCanShareReply', {});
+        if (!canReply?.can_share) return false;
+        const rep = await rpc('gamepb.sharepb.ShareService', 'ReportShare', 'RanchReportShareRequest', 'RanchReportShareReply', {
+            share_id: RESTAURANT_DAY_SHARE_ID,
+            doc_id: RESTAURANT_DAY_SHARE_DOC_ID,
+        });
+        network.applyShareInfos(rep?.share_infos);
+    }
+    const afterReport = network.getDailyShareInfo(RESTAURANT_DAY_SHARE_ID);
+    if (afterReport.claimed || BigInt(afterReport.shareCount || 0) <= 0n) return false;
+    const claimReply = await rpc('gamepb.sharepb.ShareService', 'ClaimShareReward', 'RanchClaimShareRewardRequest', 'RanchClaimShareRewardReply', {
+        share_id: RESTAURANT_DAY_SHARE_ID,
+    });
+    network.applyShareInfos(claimReply?.share_infos);
+    return true;
+}
+
+async function operate(action: string, input: any = {}): Promise<any> {
+    if (!isUnlocked()) {
+        throw new Error('餐厅尚未解锁，请先在游戏中开启餐厅');
+    }
+    return inRestaurantScene(async (initialRestaurant: any) => {
+        const { restaurant, employ } = await fetchRestaurantAndEmploy(initialRestaurant);
+        const userState = network.getUserState();
+
+        switch (action) {
+            case 'restock': {
+                const count = restaurant ? await executeRestockAll(restaurant) : 0;
+                if (count > 0) log('餐厅', `手动一键补菜完成（${count} 个菜槽）`, { module: 'restaurant', event: 'restaurant_restock', result: 'ok', count });
+                return { ok: true, count, message: count > 0 ? `已补满 ${count} 个菜槽` : '当前无需补菜' };
+            }
+            case 'processOrders': {
+                const count = restaurant ? await executeProcessOrders(restaurant) : 0;
+                if (count > 0) log('餐厅', `手动结算订单 ${count} 单`, { module: 'restaurant', event: 'restaurant_process_orders', result: 'ok', count });
+                return { ok: true, count, message: count > 0 ? `已结算 ${count} 单` : '暂无可结算订单' };
+            }
+            case 'cleanTrash': {
+                const count = restaurant ? await executeCleanTrash(restaurant, userState.gid) : 0;
+                if (count > 0) log('餐厅', `手动清理垃圾 ${count} 处`, { module: 'restaurant', event: 'restaurant_clean_trash', result: 'ok', count });
+                return { ok: true, count, message: count > 0 ? `已清理 ${count} 处垃圾` : '餐厅很干净，无需清理' };
+            }
+            case 'claimWage': {
+                const count = employ ? await executeClaimWage(employ) : 0;
+                if (count > 0) log('餐厅', `手动领取打工工资（${count} 条记录）`, { module: 'restaurant', event: 'restaurant_claim_wage', result: 'ok', count });
+                return { ok: true, count, message: count > 0 ? `已领取 ${count} 条工资记录` : '暂无可领取工资' };
+            }
+            case 'dailyShare': {
+                const claimed = await executeDailyShare();
+                if (claimed) log('餐厅', '餐厅每日分享奖励已领取', { module: 'restaurant', event: 'restaurant_daily_share', result: 'ok' });
+                return { ok: true, claimed, message: claimed ? '餐厅每日分享奖励已领取' : '今日已领取或暂不可分享' };
+            }
+            case 'researchRecipe': {
+                const dishId = toNum(input?.dishId);
+                if (dishId <= 0) throw new Error('缺少有效的菜品 dishId');
+                const reply = await rpc(
+                    'gamepb.restaurantpb.RestaurantRecipeService',
+                    'ResearchRecipe',
+                    'RestaurantResearchRecipeRequest',
+                    'RestaurantResearchRecipeReply',
+                    { dish_id: toLong(dishId) },
+                );
+                log('餐厅', `研发菜谱 #${dishId} 完成`, { module: 'restaurant', event: 'restaurant_research', result: 'ok', dishId });
+                return { ok: true, reply };
+            }
+            case 'friendCleanTrash': {
+                const hostGid = toNum(input?.hostGid);
+                if (hostGid <= 0) throw new Error('缺少有效的好友 hostGid');
+                const view = await rpc(
+                    'gamepb.restaurantpb.RestaurantService',
+                    'GetRestaurantVisitorView',
+                    'RestaurantGetRestaurantVisitorViewRequest',
+                    'RestaurantGetRestaurantVisitorViewReply',
+                    { host_gid: toLong(hostGid), host_type: 1 },
+                );
+                const count = view?.restaurant ? await executeCleanTrash(view.restaurant, hostGid) : 0;
+                return { ok: true, count };
+            }
+            case 'friendMooch': {
+                const hostGid = toNum(input?.hostGid);
+                if (hostGid <= 0) throw new Error('缺少有效的好友 hostGid');
+                const reply = await rpc(
+                    'gamepb.restaurantpb.RestaurantSocialService',
+                    'MoochDish',
+                    'RestaurantMoochDishRequest',
+                    'RestaurantMoochDishReply',
+                    { host_gid: toLong(hostGid) },
+                );
+                return { ok: true, coin: toNum(reply?.coin), exp: toNum(reply?.exp) };
+            }
+            default:
+                throw new Error(`未知的餐厅操作: ${action}`);
+        }
+    });
+}
+
 async function run(options: { canContinue?: () => boolean } = {}): Promise<void> {
     const state = getRoutineState();
     if (state.doneToday) return;
@@ -95,117 +401,101 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
 
     try {
         await inRestaurantScene(async (initialRestaurant: any) => {
-            let restaurant = initialRestaurant;
-            if (!restaurant) {
-                const reply = await rpc(
-                    'gamepb.restaurantpb.RestaurantService',
-                    'GetRestaurant',
-                    'RestaurantGetRestaurantRequest',
-                    'RestaurantGetRestaurantReply',
-                    {},
-                );
-                restaurant = reply?.restaurant || null;
-            }
+            const { restaurant, employ } = await fetchRestaurantAndEmploy(initialRestaurant);
             if (!restaurant) return;
 
             const userState = network.getUserState();
-            const nowMs = Date.now();
 
-            // 1. 清理自家餐厅垃圾
             if (auto.restaurant_clean_trash === true) {
-                const trashes = Array.isArray(restaurant?.social?.trashes) ? restaurant.social.trashes : [];
-                const trashIds = trashes.map((t: any) => toNum(t?.trash_id)).filter((id: number) => id > 0);
-                if (trashIds.length > 0) {
-                    await rpc(
-                        'gamepb.restaurantpb.RestaurantSocialService',
-                        'CleanTrash',
-                        'RestaurantCleanTrashRequest',
-                        'RestaurantCleanTrashReply',
-                        { host_gid: toLong(userState.gid), trash_ids: trashIds.map(toLong) },
-                    );
-                    log('餐厅', `清理餐厅垃圾 ${trashIds.length} 处`, {
-                        module: 'restaurant', event: 'restaurant_clean_trash', result: 'ok', count: trashIds.length,
-                    });
+                const count = await executeCleanTrash(restaurant, userState.gid);
+                if (count > 0) {
+                    log('餐厅', `清理餐厅垃圾 ${count} 处`, { module: 'restaurant', event: 'restaurant_clean_trash', result: 'ok', count });
                 }
             }
 
-            // 2. 结算已到期的订单
             if (auto.restaurant_process_orders === true) {
-                const openOrders = Array.isArray(restaurant?.open_orders) ? restaurant.open_orders : [];
-                const readyOrderIds = openOrders
-                    .filter((o: any) => {
-                        const orderId = toNum(o?.order_id);
-                        const checkoutAt = toNum(o?.checkout_at_ms);
-                        return orderId > 0 && checkoutAt > 0 && checkoutAt <= nowMs;
-                    })
-                    .map((o: any) => toNum(o.order_id));
-
-                if (readyOrderIds.length > 0) {
-                    const orderReply = await rpc(
-                        'gamepb.restaurantpb.RestaurantOrderService',
-                        'ProcessOrders',
-                        'RestaurantProcessOrdersRequest',
-                        'RestaurantProcessOrdersReply',
-                        {
-                            orders: [],
-                            checkout_order_ids: readyOrderIds.map(toLong),
-                            timestamp: toLong(nowMs),
-                        },
-                    );
-                    if (orderReply?.dish_slots) {
-                        restaurant.dish_slots = orderReply.dish_slots;
-                    }
-                    log('餐厅', `结算餐厅订单 ${readyOrderIds.length} 单`, {
-                        module: 'restaurant', event: 'restaurant_process_orders', result: 'ok', count: readyOrderIds.length,
-                    });
+                const count = await executeProcessOrders(restaurant);
+                if (count > 0) {
+                    log('餐厅', `结算餐厅订单 ${count} 单`, { module: 'restaurant', event: 'restaurant_process_orders', result: 'ok', count });
                 }
             }
 
-            // 3. 自动一键补菜
             if (auto.restaurant_restock === true) {
-                const needRestock = collectRestockableSlots(restaurant?.dish_slots);
-                if (needRestock.length > 0) {
-                    await rpc(
-                        'gamepb.restaurantpb.RestaurantRecipeService',
-                        'RestockDish',
-                        'RestaurantRestockDishRequest',
-                        'RestaurantRestockDishReply',
-                        { all: {} },
-                    );
-                    log('餐厅', `一键补菜完成（${needRestock.length} 个菜槽）`, {
-                        module: 'restaurant', event: 'restaurant_restock', result: 'ok', count: needRestock.length,
-                    });
+                const count = await executeRestockAll(restaurant);
+                if (count > 0) {
+                    log('餐厅', `一键补菜完成（${count} 个菜槽）`, { module: 'restaurant', event: 'restaurant_restock', result: 'ok', count });
                 }
             }
 
-            // 4. 自动领取打工工资 / 雇佣奖励
-            if (auto.restaurant_claim_wage === true) {
+            if (auto.restaurant_claim_wage === true && employ) {
                 try {
-                    const employ = await rpc(
-                        'gamepb.restaurantpb.RestaurantStaffService',
-                        'GetEmployOverview',
-                        'RestaurantGetEmployOverviewRequest',
-                        'RestaurantGetEmployOverviewResponse',
-                        {},
-                    );
-                    const history = Array.isArray(employ?.employee_state?.history) ? employ.employee_state.history : [];
-                    const claimableIds = history
-                        .filter((e: any) => toNum(e?.employment_id) > 0 && toNum(e?.actual_wage) > 0 && toNum(e?.settled_wage) <= 0)
-                        .map((e: any) => toNum(e.employment_id));
-                    if (claimableIds.length > 0) {
-                        await rpc(
-                            'gamepb.restaurantpb.RestaurantStaffService',
-                            'ClaimWage',
-                            'RestaurantClaimWageRequest',
-                            'RestaurantClaimWageResponse',
-                            { employment_ids: claimableIds.map(toLong) },
-                        ).catch(() => {});
-                        log('餐厅', `尝试领取打工工资（${claimableIds.length} 条记录）`, {
-                            module: 'restaurant', event: 'restaurant_claim_wage', result: 'ok', count: claimableIds.length,
-                        });
+                    const count = await executeClaimWage(employ);
+                    if (count > 0) {
+                        log('餐厅', `领取打工工资（${count} 条记录）`, { module: 'restaurant', event: 'restaurant_claim_wage', result: 'ok', count });
                     }
                 } catch {
-                    // Staff overview failure should not fail the rest of restaurant routine.
+                    // Ignore unclaimable wage errors.
+                }
+            }
+
+            if (auto.restaurant_share === true) {
+                try {
+                    const claimed = await executeDailyShare();
+                    if (claimed) {
+                        log('餐厅', '每日餐厅分享奖励已领取', { module: 'restaurant', event: 'restaurant_daily_share', result: 'ok' });
+                    }
+                } catch {
+                    // Ignore unavailable daily share.
+                }
+            }
+
+            // 好友餐厅巡查（每轮最多拜访 3 位好友，避免长时间占用共用连接）
+            if (auto.restaurant_friend_enabled === true && (auto.restaurant_friend_clean === true || auto.restaurant_friend_mooch === true)) {
+                const selfGid = toNum(userState.gid);
+                const gids: number[] = (getKnownFriendGids() || []).map(toNum).filter((g: number) => g > 0 && g !== selfGid);
+                const maxVisits = Math.min(3, gids.length);
+                for (let i = 0; i < maxVisits; i += 1) {
+                    if (options.canContinue?.() === false) break;
+                    const hostGid = gids[nextFriendIndex % gids.length];
+                    nextFriendIndex += 1;
+                    try {
+                        const view = await rpc(
+                            'gamepb.restaurantpb.RestaurantService',
+                            'GetRestaurantVisitorView',
+                            'RestaurantGetRestaurantVisitorViewRequest',
+                            'RestaurantGetRestaurantVisitorViewReply',
+                            { host_gid: toLong(hostGid), host_type: 1 },
+                        );
+                        const friendRest = view?.restaurant;
+                        if (!friendRest) continue;
+
+                        if (auto.restaurant_friend_clean === true) {
+                            const cleaned = await executeCleanTrash(friendRest, hostGid);
+                            if (cleaned > 0) {
+                                log('餐厅', `帮好友 ${hostGid} 清理餐厅垃圾 ${cleaned} 处`, { module: 'restaurant', event: 'restaurant_friend_clean', result: 'ok', hostGid, count: cleaned });
+                            }
+                        }
+                        if (auto.restaurant_friend_mooch === true) {
+                            try {
+                                const mooch = await rpc(
+                                    'gamepb.restaurantpb.RestaurantSocialService',
+                                    'MoochDish',
+                                    'RestaurantMoochDishRequest',
+                                    'RestaurantMoochDishReply',
+                                    { host_gid: toLong(hostGid) },
+                                );
+                                const coin = toNum(mooch?.coin);
+                                const exp = toNum(mooch?.exp);
+                                if (coin > 0 || exp > 0) {
+                                    log('餐厅', `在好友 ${hostGid} 餐厅蹭饭获得 金币+${coin} 经验+${exp}`, { module: 'restaurant', event: 'restaurant_friend_mooch', result: 'ok', hostGid, coin, exp });
+                                }
+                            } catch {
+                                // Mooch limits or guard catches are expected occasionally.
+                            }
+                        }
+                    } catch {
+                        // Skip inaccessible friend restaurants.
+                    }
                 }
             }
         });
@@ -232,8 +522,11 @@ function setStarvedSince(ts: number): void {
 
 module.exports = {
     GLOBAL_SCENE_RESTAURANT,
+    RESTAURANT_DAY_SHARE_ID,
     isUnlocked,
     getRoutineState,
+    getSnapshot,
+    operate,
     run,
     resetSchedule,
     getStarvedSince,

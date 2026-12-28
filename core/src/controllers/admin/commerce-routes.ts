@@ -66,6 +66,8 @@ function mountCommerceRoutes(app: Application, ctx: AdminContext): void {
     app.post('/api/ranch/illustrated/clear-new', withAccount((accountId: string) => ctx.provider.clearRanchIllustratedNew(accountId)));
     app.post('/api/ranch/:action/quote', withAccount((accountId: string, req: Request) => ctx.provider.prepareRanchAction(accountId, String(req.params.action), req.body)));
     app.post('/api/ranch/:action', withAccount((accountId: string, req: Request) => ctx.provider.operateRanch(accountId, String(req.params.action), req.body)));
+    app.get('/api/restaurant', withAccount((accountId: string) => ctx.provider.getRestaurantState(accountId)));
+    app.post('/api/restaurant/:action', withAccount((accountId: string, req: Request) => ctx.provider.operateRestaurant(accountId, String(req.params.action), req.body)));
 
     // 牧场拜访黑名单：非好友（服务端拒绝拜访）等不再巡查与展示。
     app.get('/api/ranch-friend-blacklist', withAccount(async (accountId: string) => ({ gids: store.getRanchFriendBlacklist(accountId) })));

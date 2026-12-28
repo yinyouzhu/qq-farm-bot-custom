@@ -4,6 +4,10 @@ export const RESTAURANT_AUTOMATION_DEFAULTS = {
     restaurant_process_orders: true,
     restaurant_clean_trash: true,
     restaurant_claim_wage: true,
+    restaurant_share: true,
+    restaurant_friend_enabled: false,
+    restaurant_friend_clean: true,
+    restaurant_friend_mooch: false,
     restaurant_check_minutes: 5,
 };
 

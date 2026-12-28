@@ -6,6 +6,32 @@ import "corepb.proto";
 
 message RestaurantEmpty {}
 
+message RestaurantProfile {
+    string name = 1;
+    int64 level = 2;
+    int64 exp = 3;
+    int64 created_at = 4;
+    int64 character_id = 5;
+}
+
+message Staff {
+    int64 staff_id = 1;
+    int32 job = 3;
+    int64 end_at = 5;
+    bool can_change_job = 6;
+    int64 cfg_id = 7;
+    int64 employment_id = 9;
+}
+
+message OfflineSettlement {
+    int64 offline_seconds = 1;
+    int64 started_at_ms = 2;
+    int64 main_sold_count = 3;
+    int64 side_sold_count = 4;
+    int64 coin = 5;
+    int64 exp = 6;
+}
+
 message DishSlot {
     int64 slot_id = 1;
     bool unlocked = 2;
@@ -49,9 +75,12 @@ message SocialView {
 }
 
 message Restaurant {
+    RestaurantProfile profile = 1;
     int32 status = 2;
+    repeated Staff staffs = 3;
     DishSlots dish_slots = 4;
     repeated Order open_orders = 5;
+    OfflineSettlement offline_settlement = 9;
     SocialView social = 12;
 }
 
@@ -142,4 +171,42 @@ message ClaimEmploymentRewardRequest {
 message ClaimEmploymentRewardResponse {
     repeated int64 employment_ids = 1;
     repeated corepb.Item rewards = 2;
+}
+
+message ResearchRecipeRequest {
+    int64 dish_id = 1;
+}
+
+message RecipeProgress {
+    int64 dish_id = 1;
+    int32 recipe_state = 2;
+    bool has_red_dot = 3;
+    int32 learn_source = 4;
+    int64 proficiency = 5;
+}
+
+message ResearchRecipeReply {
+    RecipeProgress recipe = 1;
+    repeated corepb.Item costs = 2;
+}
+
+message GetRestaurantVisitorViewRequest {
+    int64 host_gid = 1;
+    int32 host_type = 2;
+}
+
+message GetRestaurantVisitorViewReply {
+    Restaurant restaurant = 1;
+}
+
+message MoochDishRequest {
+    int64 host_gid = 1;
+}
+
+message MoochDishReply {
+    DishSlots dish_slots = 2;
+    int64 coin = 3;
+    repeated corepb.Item lost_items = 4;
+    int64 exp = 9;
+    int64 weight_id = 10;
 }

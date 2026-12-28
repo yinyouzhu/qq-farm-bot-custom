@@ -77,6 +77,15 @@ export const menuRoutes: MenuItem[] = [
     group: 'farm',
   },
   {
+    path: 'restaurant',
+    name: 'restaurant',
+    label: '餐厅',
+    description: '餐厅菜槽、订单、打工与日常操作',
+    icon: 'i-carbon-restaurant',
+    component: () => import('@/views/Restaurant.vue'),
+    group: 'farm',
+  },
+  {
     path: 'shop',
     name: 'shop',
     label: '商城',

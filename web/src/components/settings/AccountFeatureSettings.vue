@@ -1131,6 +1131,26 @@ watch(() => props.currentAccountId, loadQixiFriends)
                     :disabled="saving || automation.automation.restaurant_enabled !== true"
                     label="自动领取打工工资"
                   />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_share"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动领取每日分享"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_friend_enabled"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="启用好友餐厅巡查"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_friend_clean"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true || automation.automation.restaurant_friend_enabled !== true"
+                    label="好友餐厅自动清理垃圾"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_friend_mooch"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true || automation.automation.restaurant_friend_enabled !== true"
+                    label="好友餐厅自动蹭饭"
+                  />
                 </div>
                 <div class="max-w-xs">
                   <BaseInput
