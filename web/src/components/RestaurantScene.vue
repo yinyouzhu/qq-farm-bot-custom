@@ -20,10 +20,16 @@ const ordersByPlace = computed(() => {
   return map
 })
 
+const tables = computed<any[]>(() => Array.isArray(props.snapshot?.layout?.tables) ? props.snapshot.layout.tables : [])
+
 const seatIds = computed(() => {
-  const maxFromOrders = Math.max(4, ...Array.from(ordersByPlace.value.keys()))
-  return Array.from({ length: Math.min(8, maxFromOrders) }, (_, i) => i + 1)
+  const maxFromOrders = Math.max(4, tables.value.length, ...Array.from(ordersByPlace.value.keys()))
+  return Array.from({ length: maxFromOrders }, (_, i) => i + 1)
 })
+
+function tableForSeat(seatId: number) {
+  return tables.value[seatId - 1] || null
+}
 
 const jobLabel = (job: number) => {
   if (job === 1) return '厨师'
@@ -127,7 +133,7 @@ function formatRemain(ms: number) {
           >
             <div class="flex items-center justify-between gap-2 font-medium text-gray-800 dark:text-gray-200">
               <span class="shrink-0 whitespace-nowrap">{{ slot.kind === 'main' ? '主菜' : '副菜' }} #{{ slot.slotId }}</span>
-              <span class="truncate text-[11px] text-gray-500">{{ slot.dishId > 0 ? `#${slot.dishId}` : '空' }}</span>
+              <span class="truncate text-[11px] text-gray-500">{{ slot.dishId > 0 ? (slot.dishName || `#${slot.dishId}`) : '空' }}</span>
             </div>
             <div class="mt-1 flex items-center justify-between text-[11px] text-gray-500">
               <span>{{ slot.remaining }}/{{ slot.capacity }}</span>
@@ -157,7 +163,7 @@ function formatRemain(ms: number) {
         <div class="mb-2 flex items-center justify-between text-xs font-semibold text-gray-700 dark:text-gray-200">
           <span class="flex items-center gap-1">
             <div class="i-carbon-cafe text-amber-600" />
-            用餐大厅（进行中 {{ snapshot.openOrders?.length || 0 }} 桌）
+            用餐大厅（共 {{ seatIds.length }} 桌 · 进行中 {{ snapshot.openOrders?.length || 0 }} 桌）
           </span>
           <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy" @click="emit('action', 'processOrders')">
             一键结算
@@ -174,8 +180,16 @@ function formatRemain(ms: number) {
                 ? 'border-amber-200 bg-amber-50/50 dark:border-amber-800/50 dark:bg-amber-950/15'
                 : 'border-dashed border-gray-300 bg-gray-50/50 dark:border-gray-700 dark:bg-gray-800/30'"
           >
-            <div class="flex items-center justify-between">
-              <span class="font-semibold text-gray-800 dark:text-gray-200">桌位 {{ seatId }}</span>
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                <span class="font-semibold text-gray-800 dark:text-gray-200">桌位 {{ seatId }}</span>
+                <span
+                  v-if="tableForSeat(seatId)"
+                  class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300"
+                >
+                  Lv.{{ tableForSeat(seatId).level }}
+                </span>
+              </div>
               <span
                 v-if="ordersByPlace.get(seatId)"
                 class="rounded px-1.5 py-0.5 text-[11px] font-medium"

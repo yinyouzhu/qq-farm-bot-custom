@@ -3,6 +3,7 @@ import { storeToRefs } from 'pinia'
 import { computed, onMounted, ref, watch } from 'vue'
 import api from '@/api'
 import RestaurantScene from '@/components/RestaurantScene.vue'
+import RestaurantRecipesPanel from '@/components/RestaurantRecipesPanel.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { useAccountStore } from '@/stores/account'
 import { useStatusStore } from '@/stores/status'
@@ -632,8 +633,21 @@ onMounted(() => {
         </BaseButton>
       </div>
 
+      <RestaurantRecipesPanel
+        v-if="props.section === 'all'"
+        :snapshot="snapshot"
+        :action-busy="actionBusy"
+        @action="runAction"
+      />
+
       <div v-if="props.section === 'overview'" class="space-y-4">
         <RestaurantScene
+          :snapshot="snapshot"
+          :action-busy="actionBusy"
+          @action="runAction"
+        />
+
+        <RestaurantRecipesPanel
           :snapshot="snapshot"
           :action-busy="actionBusy"
           @action="runAction"

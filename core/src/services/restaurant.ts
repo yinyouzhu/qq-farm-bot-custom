@@ -103,12 +103,15 @@ function collectRestockableSlots(dishSlots: any): any[] {
 }
 
 function mapSlotDto(slot: any, kind: 'main' | 'side') {
+    const dishId = toNum(slot?.dish_id);
+    const staticCfg = loadRestaurantStaticConfigs();
     return {
         slotId: toNum(slot?.slot_id),
         kind,
         unlocked: slot?.unlocked === true,
         slotType: toNum(slot?.slot_type),
-        dishId: toNum(slot?.dish_id),
+        dishId,
+        dishName: dishId > 0 ? String(staticCfg.dishesById.get(dishId)?.name || '') : '',
         remaining: toNum(slot?.remaining),
         capacity: toNum(slot?.capacity),
     };
@@ -468,13 +471,16 @@ function normalizeRestaurantSnapshot(
             canRecall,
         };
     });
-    const hostLearners = (Array.isArray(hostLearnersReply?.learners) ? hostLearnersReply.learners : []).map((l: any) => ({
-        learnerGid: toNum(l?.learner_gid),
-        dispatchId: toNum(l?.dispatch_id),
-        dishId: toNum(l?.dish_id),
-        startAt: toNum(l?.start_at),
-        endAt: toNum(l?.end_at),
-    }));
+    const hostLearners = (Array.isArray(hostLearnersReply?.learners) ? hostLearnersReply.learners : []).map((hl: any) => {
+        const l = hl?.learner || hl;
+        return {
+            learnerGid: toNum(l?.profile?.gid ?? l?.learner_gid),
+            dispatchId: toNum(l?.dispatch_id),
+            dishId: toNum(l?.dish_id),
+            startAt: toNum(l?.start_at),
+            endAt: toNum(l?.protection_end_at ?? l?.end_at),
+        };
+    });
     const decorLevels = (Array.isArray(decorRewardsReply?.levels) ? decorRewardsReply.levels : []).map((d: any) => ({
         level: toNum(d?.level),
         requiredScore: toNum(d?.required_score),
@@ -528,6 +534,51 @@ function normalizeRestaurantSnapshot(
             active: restaurant.layout.active === true,
             hasSavedLayout: restaurant.layout.has_saved_layout === true,
             version: toNum(restaurant.layout.version),
+            furnitures: (() => {
+                const staticCfg = loadRestaurantStaticConfigs();
+                const list = Array.isArray(restaurant.layout.furnitures) ? restaurant.layout.furnitures : [];
+                return list.map((f: any) => {
+                    const itemId = toNum(f?.item_id);
+                    const meta = staticCfg.furnitures.find((x: any) => toNum(x?.id) === itemId);
+                    const item = staticCfg.items.get(itemId);
+                    const typeCode = itemId >= 18000000 ? Math.floor((itemId % 1000000) / 10000) : 0;
+                    return {
+                        instanceId: toNum(f?.instance_id),
+                        itemId,
+                        name: String(item?.name || meta?.furniture_type || `家具#${itemId}`),
+                        furnitureType: String(meta?.furniture_type || ''),
+                        typeCode,
+                        level: Math.max(1, toNum(f?.level) || 1),
+                        zoneId: toNum(f?.placement?.zone_id),
+                        x: toNum(f?.placement?.position_x),
+                        y: toNum(f?.placement?.position_y),
+                    };
+                });
+            })(),
+            tables: (() => {
+                const staticCfg = loadRestaurantStaticConfigs();
+                const list = Array.isArray(restaurant.layout.furnitures) ? restaurant.layout.furnitures : [];
+                return list
+                    .filter((f: any) => {
+                        const itemId = toNum(f?.item_id);
+                        const meta = staticCfg.furnitures.find((x: any) => toNum(x?.id) === itemId);
+                        return meta?.furniture_type === '桌椅' || (itemId >= 18000000 && Math.floor((itemId % 1000000) / 10000) === 1);
+                    })
+                    .map((f: any) => {
+                        const itemId = toNum(f?.item_id);
+                        const item = staticCfg.items.get(itemId);
+                        return {
+                            instanceId: toNum(f?.instance_id),
+                            itemId,
+                            name: String(item?.name || '桌椅'),
+                            level: Math.max(1, toNum(f?.level) || 1),
+                            zoneId: toNum(f?.placement?.zone_id),
+                            x: toNum(f?.placement?.position_x),
+                            y: toNum(f?.placement?.position_y),
+                        };
+                    })
+                    .sort((a: any, b: any) => a.instanceId - b.instanceId);
+            })(),
         } : null,
         expansion: restaurant?.expansion ? {
             x: toNum(restaurant.expansion.x),
@@ -537,19 +588,64 @@ function normalizeRestaurantSnapshot(
         layoutSet: layoutSetReply ? {
             activeLayoutId: toNum(layoutSetReply?.layout_set?.active_layout_id),
         } : null,
-        recipeOverview: recipeOverviewReply ? {
-            cuisineId: toNum(recipeOverviewReply?.cuisine_id),
-            cuisineChangesUsed: toNum(recipeOverviewReply?.cuisine_changes_used),
-            restockThresholdPermyriad: toNum(recipeOverviewReply?.settings?.restock_threshold_permyriad),
-            lowStockThresholdPermyriad: toNum(recipeOverviewReply?.settings?.low_stock_threshold_permyriad),
-            recipes: Object.values(recipeOverviewReply?.recipes || {}).map((r: any) => ({
-                dishId: toNum(r?.dish_id),
-                recipeState: toNum(r?.recipe_state),
-                proficiency: toNum(r?.proficiency),
-                canReveal: r?.trial_progress?.can_reveal === true,
-                endAtMs: toNum(r?.research_progress?.end_at_ms),
-            })),
-        } : null,
+        recipeOverview: recipeOverviewReply ? (() => {
+            const staticCfg = loadRestaurantStaticConfigs();
+            const progressMap = new Map<number, any>();
+            for (const r of Object.values(recipeOverviewReply?.recipes || {}) as any[]) {
+                const did = toNum(r?.dish_id);
+                if (did > 0) progressMap.set(did, r);
+            }
+            const parseCost = (raw: any) => {
+                const parts = String(raw || '').split(':');
+                return parts.length >= 2 ? toNum(parts[1]) : 0;
+            };
+            const mergedIds = new Set<number>([
+                ...progressMap.keys(),
+                ...staticCfg.dishesById.keys(),
+            ]);
+            const recipes = [...mergedIds].sort((a, b) => a - b).map((dishId) => {
+                const r = progressMap.get(dishId);
+                const cfg = staticCfg.dishesById.get(dishId);
+                const candidates = String(cfg?.candidate_ingredients || '')
+                    .split(';')
+                    .map(v => toNum(v))
+                    .filter((id: number) => id > 0)
+                    .map((id: number) => ({
+                        id,
+                        name: String(staticCfg.ingredientsById.get(id)?.name || `原料#${id}`),
+                    }));
+                return {
+                    dishId,
+                    name: String(cfg?.name || `菜品#${dishId}`),
+                    dishType: String(cfg?.dish_type || ''),
+                    cuisineId: toNum(cfg?.cuisine_id),
+                    cond: String(cfg?.cond || ''),
+                    sellPrice: parseCost(cfg?.sell_price),
+                    researchCost: parseCost(cfg?.research_cost),
+                    exp: toNum(cfg?.exp),
+                    cookTimeSec: Math.round(toNum(cfg?.cook_time) / 1000),
+                    diningTimeSec: Math.round(toNum(cfg?.dining_time) / 1000),
+                    proficiencyCap: toNum(cfg?.proficiency_cap),
+                    description: String(cfg?.description || ''),
+                    ingredientCount: toNum(cfg?.ingredient_count),
+                    candidateIngredients: candidates,
+                    recipeState: r ? toNum(r?.recipe_state) : 3,
+                    proficiency: toNum(r?.proficiency),
+                    learnSource: toNum(r?.learn_source),
+                    canReveal: r?.trial_progress?.can_reveal === true,
+                    trialFailCount: toNum(r?.trial_progress?.fail_count),
+                    trialIngredientIds: Array.isArray(r?.trial_progress?.ingredient_ids) ? r.trial_progress.ingredient_ids.map((x: any) => toNum(x)) : [],
+                    endAtMs: toNum(r?.research_progress?.end_at_ms),
+                };
+            });
+            return {
+                cuisineId: toNum(recipeOverviewReply?.cuisine_id),
+                cuisineChangesUsed: toNum(recipeOverviewReply?.cuisine_changes_used),
+                restockThresholdPermyriad: toNum(recipeOverviewReply?.settings?.restock_threshold_permyriad),
+                lowStockThresholdPermyriad: toNum(recipeOverviewReply?.settings?.low_stock_threshold_permyriad),
+                recipes,
+            };
+        })() : null,
         offlineSettlement: offline ? {
             offlineSeconds: toNum(offline.offline_seconds),
             mainSoldCount: toNum(offline.main_sold_count),
@@ -602,6 +698,18 @@ async function fetchRestaurantContext(initialRestaurant: any = null, includeExte
         'RestaurantGetHostLearnersReply',
         {},
     ).catch(() => null);
+    const layoutReply = includeExtended && (!Array.isArray(restaurant?.layout?.furnitures) || restaurant.layout.furnitures.length === 0)
+        ? await rpc(
+            'gamepb.restaurantpb.RestaurantBuildService',
+            'GetLayout',
+            'RestaurantGetLayoutRequest',
+            'RestaurantGetLayoutReply',
+            {},
+        ).catch(() => null)
+        : null;
+    if (layoutReply?.layout && restaurant) {
+        restaurant.layout = layoutReply.layout;
+    }
     const growthFundEntry = includeExtended ? await fetchGrowthFundEntry().catch(() => null) : null;
     const decorRewards = includeExtended
         ? await rpc(
@@ -713,7 +821,13 @@ async function executeAutoPlaceOrders(restaurant: any): Promise<number> {
             .map((o: any) => toNum(o?.place_id))
             .filter((id: number) => id > 0),
     );
-    const candidateSeats = [1, 2, 3, 4].filter(id => !occupied.has(id));
+    const tableCount = (Array.isArray(restaurant?.layout?.furnitures) ? restaurant.layout.furnitures : [])
+        .filter((f: any) => {
+            const itemId = toNum(f?.item_id);
+            return itemId >= 18000000 && Math.floor((itemId % 1000000) / 10000) === 1;
+        }).length;
+    const seatTotal = Math.max(4, tableCount);
+    const candidateSeats = Array.from({ length: seatTotal }, (_, i) => i + 1).filter(id => !occupied.has(id));
     if (candidateSeats.length === 0) return 0;
 
     const nowMs = Date.now();
@@ -946,8 +1060,9 @@ async function executeDispatchStudyToFriends(selfGid: number): Promise<{ hostGid
 async function executeEvictLearners(hostLearnersReply: any): Promise<number> {
     const learners = Array.isArray(hostLearnersReply?.learners) ? hostLearnersReply.learners : [];
     let evicted = 0;
-    for (const learner of learners) {
-        const learnerGid = toNum(learner?.learner_gid);
+    for (const hl of learners) {
+        const learner = hl?.learner || hl;
+        const learnerGid = toNum(learner?.profile?.gid ?? learner?.learner_gid);
         const dispatchId = toNum(learner?.dispatch_id);
         if (learnerGid <= 0 || dispatchId <= 0) continue;
         try {
@@ -1847,7 +1962,7 @@ async function operate(action: string, input: any = {}): Promise<any> {
             }
             case 'trialRecipe': {
                 const dishId = toNum(input?.dishId);
-                const ingredientIds = Array.isArray(input?.ingredientIds) ? input.ingredientIds.map(toNum).filter((id: number) => id > 0) : [];
+                const ingredientIds = Array.isArray(input?.ingredientIds) ? input.ingredientIds.map((x: any) => toNum(x)).filter((id: number) => id > 0) : [];
                 if (dishId <= 0) throw new Error('缺少有效的菜品 dishId');
                 const reply = await rpc(
                     'gamepb.restaurantpb.RestaurantRecipeService',
@@ -1856,8 +1971,23 @@ async function operate(action: string, input: any = {}): Promise<any> {
                     'RestaurantTrialRecipeReply',
                     { dish_id: toLong(dishId), ingredient_ids: ingredientIds.map(toLong) },
                 );
-                log('餐厅', `试做菜谱 #${dishId}`, { module: 'restaurant', event: 'restaurant_trial_recipe', result: 'ok', dishId });
-                return { ok: true, reply, message: `已试做菜谱 #${dishId}` };
+                const matched = reply?.matched === true || reply?.trial_progress?.can_reveal === true;
+                log('餐厅', `试菜菜谱 #${dishId}：${matched ? '匹配成功' : '已反馈'}`, { module: 'restaurant', event: 'restaurant_trial_recipe', result: 'ok', dishId, matched });
+                return {
+                    ok: true,
+                    matched,
+                    slots: Array.isArray(reply?.slots) ? reply.slots.map((s: any) => ({
+                        index: toNum(s?.index),
+                        ingredientId: toNum(s?.ingredient_id),
+                        status: toNum(s?.status),
+                    })) : [],
+                    trialProgress: reply?.trial_progress ? {
+                        failCount: toNum(reply.trial_progress.fail_count),
+                        canReveal: reply.trial_progress.can_reveal === true,
+                        ingredientIds: Array.isArray(reply.trial_progress.ingredient_ids) ? reply.trial_progress.ingredient_ids.map((x: any) => toNum(x)) : [],
+                    } : null,
+                    message: matched ? '试菜匹配成功！可以立即揭晓菜谱' : '已提交试菜，请根据反馈调整原料',
+                };
             }
             case 'replaceDish': {
                 const slotId = toNum(input?.slotId);
@@ -2134,10 +2264,10 @@ async function operate(action: string, input: any = {}): Promise<any> {
                     notCreated: false,
                     hostGid,
                     profile: {
-                        name: String(friendRest?.profile?.name || ''),
-                        level: toNum(friendRest?.profile?.level),
-                        exp: toNum(friendRest?.profile?.exp),
-                        characterId: toNum(friendRest?.profile?.character_id),
+                        name: String(friendRest?.brief?.name || friendRest?.profile?.name || ''),
+                        level: toNum(friendRest?.brief?.level ?? friendRest?.profile?.level),
+                        exp: toNum(friendRest?.brief?.exp ?? friendRest?.profile?.exp),
+                        characterId: toNum(friendRest?.brief?.character_id ?? friendRest?.profile?.character_id),
                     },
                     status: toNum(friendRest?.status),
                     slots: [
@@ -2160,7 +2290,7 @@ async function operate(action: string, input: any = {}): Promise<any> {
                     learners: (Array.isArray(friendRest?.learners) ? friendRest.learners : []).map((l: any) => {
                         const dishId = toNum(l?.dish_id);
                         return {
-                            learnerGid: toNum(l?.learner_gid),
+                            learnerGid: toNum(l?.profile?.gid ?? l?.learner_gid),
                             dispatchId: toNum(l?.dispatch_id),
                             dishId,
                             dishName: dishId > 0 ? String(staticCfg.dishesById.get(dishId)?.name || '') : '',

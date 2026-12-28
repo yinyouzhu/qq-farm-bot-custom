@@ -105,7 +105,16 @@ message SocialItem {
     string placer_avatar_url = 8;
 }
 
+message MoochStatus {
+    bool enabled = 1;
+    bool can_mooch = 2;
+    int64 next_mooch_at_ms = 3;
+    int32 block_reason = 4;
+    int64 stage_id = 5;
+}
+
 message SocialView {
+    MoochStatus mooch_status = 1;
     repeated Trash trashes = 2;
     repeated SocialItem social_items = 3;
     bool can_clean_trash = 4;
@@ -187,7 +196,7 @@ message Restaurant {
     Layout layout = 6;
     Expansion expansion = 7;
     OfflineSettlement offline_settlement = 9;
-    repeated HostLearner learners = 11;
+    repeated Learner learners = 11;
     SocialView social = 12;
 }
 
@@ -323,13 +332,73 @@ message ResearchRecipeReply {
     repeated corepb.Item costs = 2;
 }
 
+message Profile {
+    int64 gid = 1;
+    string name = 2;
+    string avatar_url = 3;
+    int64 avatar_id = 4;
+    int32 source = 5;
+    int64 character_id = 6;
+}
+
+message RestaurantBrief {
+    string name = 1;
+    int64 level = 2;
+    int64 exp = 3;
+    int64 created_at = 4;
+    int64 cuisine_id = 5;
+    int64 character_id = 6;
+    int64 build_level = 7;
+    int64 build_score = 8;
+    int64 coin = 9;
+}
+
+message BusinessForecast {
+    int64 sell_out_at_ms = 1;
+    int64 coin_per_hour = 2;
+    int64 exp_per_hour = 3;
+    int64 orders_per_hour = 4;
+}
+
+message DecorScoreBrief {
+    int64 total_score = 1;
+    int64 decor_level = 2;
+    repeated DecorBuff buffs = 3;
+}
+
+message Learner {
+    Profile profile = 1;
+    int64 dispatch_id = 2;
+    int64 dish_id = 3;
+    int64 learned_sec = 4;
+    int64 plan_study_sec = 5;
+    int64 protection_end_at = 6;
+    int64 expose_threshold = 7;
+    repeated int64 exposer_gids = 8 [packed = true];
+    bool can_expose = 9;
+    int64 expected_proficiency = 10;
+    int64 pending_proficiency = 11;
+}
+
+message RestaurantVisitorView {
+    RestaurantBrief brief = 1;
+    repeated Staff staffs = 2;
+    Layout layout = 3;
+    Expansion expansion = 4;
+    repeated Learner learners = 5;
+    DishSlots dish_slots = 6;
+    BusinessForecast business_forecast = 7;
+    DecorScoreBrief score = 8;
+    SocialView social = 9;
+}
+
 message GetRestaurantVisitorViewRequest {
     int64 host_gid = 1;
     int32 host_type = 2;
 }
 
 message GetRestaurantVisitorViewReply {
-    Restaurant restaurant = 1;
+    RestaurantVisitorView restaurant = 1;
 }
 
 message MoochDishRequest {
@@ -451,11 +520,8 @@ message TrialRecipeReply {
 }
 
 message HostLearner {
-    int64 learner_gid = 1;
-    int64 dispatch_id = 2;
-    int64 dish_id = 3;
-    int64 start_at = 4;
-    int64 end_at = 5;
+    Learner learner = 1;
+    corepb.Item payable_tuition = 2;
 }
 
 message GetHostLearnersRequest {}

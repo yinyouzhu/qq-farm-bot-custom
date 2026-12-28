@@ -54,11 +54,22 @@ test('restaurantpb proto types load and round-trip scene ext data', async () => 
     assert.equal(Number(decodedStudy.records[0].dispatch_id), 7001);
 
     const learnersBytes = types.RestaurantGetHostLearnersReply.encode(types.RestaurantGetHostLearnersReply.create({
-        learners: [{ learner_gid: 20001, dispatch_id: 8001, dish_id: 105, start_at: 1700000000, end_at: 1700003600 }],
+        learners: [{ learner: { profile: { gid: 20001 }, dispatch_id: 8001, dish_id: 105, protection_end_at: 1700003600 } }],
     })).finish();
     const decodedLearners = types.RestaurantGetHostLearnersReply.decode(learnersBytes);
     assert.equal(decodedLearners.learners.length, 1);
-    assert.equal(Number(decodedLearners.learners[0].learner_gid), 20001);
+    assert.equal(Number(decodedLearners.learners[0].learner.profile.gid), 20001);
+
+    const visitorBytes = types.RestaurantGetRestaurantVisitorViewReply.encode(types.RestaurantGetRestaurantVisitorViewReply.create({
+        restaurant: {
+            brief: { name: '好友餐厅', level: 8 },
+            learners: [{ profile: { gid: 20002 }, dispatch_id: 8002, dish_id: 1901001 }],
+            social: { mooch_status: { enabled: true, can_mooch: true }, can_clean_trash: true },
+        },
+    })).finish();
+    const decodedVisitor = types.RestaurantGetRestaurantVisitorViewReply.decode(visitorBytes);
+    assert.equal(decodedVisitor.restaurant.brief.name, '好友餐厅');
+    assert.equal(Number(decodedVisitor.restaurant.learners[0].profile.gid), 20002);
 
     const decorBytes = types.RestaurantGetDecorLevelRewardsReply.encode(types.RestaurantGetDecorLevelRewardsReply.create({
         levels: [{ level: 3, required_score: 1200, buffs: [{ buff_type: 1, value: 50 }] }],
