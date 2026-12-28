@@ -1080,6 +1080,26 @@ async function executeDispatchStudiesToFriends(
             // Ignore scene friend sync failure.
         }
     }
+    const syncReq: any = types.SyncAllRequest || types.SyncAllFriendsRequest;
+    const syncRep: any = types.SyncAllReply || types.SyncAllFriendsReply;
+    if (syncReq && syncRep) {
+        for (const sceneId of [GLOBAL_SCENE_RESTAURANT, 1]) {
+            try {
+                const freq = syncReq.encode(syncReq.create({ open_ids: [], global_scene_id: sceneId })).finish();
+                const { body: fbody } = await network.sendMsgAsync('gamepb.friendpb.FriendService', 'SyncAll', freq);
+                const freply = syncRep.decode(fbody);
+                for (const f of [
+                    ...(Array.isArray(freply?.game_friends) ? freply.game_friends : []),
+                    ...(Array.isArray(freply?.recommended_friends) ? freply.recommended_friends : []),
+                ]) {
+                    const gid = toNum(f?.gid);
+                    if (gid > 0 && gid !== selfGid) gidSet.add(gid);
+                }
+            } catch {
+                // Ignore SyncAll failure.
+            }
+        }
+    }
 
     const gids = [...gidSet];
     const globalCandidates: Array<{ hostGid: number; dishId: number; expectedProficiency: number }> = [];
@@ -1283,20 +1303,75 @@ async function executeAutoTrustChecks(restaurant: any, employ: any): Promise<num
     return handled;
 }
 
-async function executeAutoHireStaff(employ: any): Promise<number> {
+interface AutoHireDiagnostics {
+    reason?: string;
+    error?: string;
+    currentStaffs?: number;
+    maxStaffs?: number;
+    candidateCount?: number;
+    availableCount?: number;
+}
+
+const lastHireSkipState = new Map<string, number>();
+
+function logHireDiagnostic(prefix: string, diag: AutoHireDiagnostics) {
+    const detail = diag.error || diag.reason;
+    if (!detail) return;
+    const key = `${prefix}:${detail}`;
+    const now = Date.now();
+    const lastAt = lastHireSkipState.get(key) || 0;
+    if (now - lastAt < 5 * 60 * 1000) return;
+    lastHireSkipState.set(key, now);
+    if (diag.error) {
+        log('餐厅', `${prefix}失败：${diag.error}`, {
+            module: 'restaurant', event: 'restaurant_hire_staff', result: 'error', ...diag,
+        });
+    } else {
+        log('餐厅', `${prefix}跳过：${detail}`, {
+            module: 'restaurant', event: 'restaurant_hire_staff', result: 'skip', ...diag,
+        });
+    }
+}
+
+async function executeAutoHireStaff(employ: any, diagnostics?: AutoHireDiagnostics): Promise<number> {
     const maxStaffs = toNum(employ?.employer_state?.max_staffs);
     const currentStaffs = Array.isArray(employ?.employer_state?.staffs) ? employ.employer_state.staffs.length : 0;
-    if (maxStaffs <= 0 || currentStaffs >= maxStaffs) return 0;
-    const candidatesReply = await rpc(
-        'gamepb.restaurantpb.RestaurantStaffService',
-        'GetStaffCandidates',
-        'RestaurantGetStaffCandidatesRequest',
-        'RestaurantGetStaffCandidatesResponse',
-        { ark_sharer_gid: toLong(0), ark_token: '' },
-    ).catch(() => null);
+    if (diagnostics) {
+        diagnostics.currentStaffs = currentStaffs;
+        diagnostics.maxStaffs = maxStaffs;
+    }
+    if (maxStaffs <= 0 || currentStaffs >= maxStaffs) {
+        if (diagnostics) diagnostics.reason = `员工位已满 (${currentStaffs}/${maxStaffs})`;
+        return 0;
+    }
+    let candidatesReply: any = null;
+    try {
+        candidatesReply = await rpc(
+            'gamepb.restaurantpb.RestaurantStaffService',
+            'GetStaffCandidates',
+            'RestaurantGetStaffCandidatesRequest',
+            'RestaurantGetStaffCandidatesResponse',
+            { ark_sharer_gid: toLong(0), ark_token: '' },
+        );
+    } catch (err: any) {
+        if (diagnostics) diagnostics.error = `GetStaffCandidates: ${String(err?.message || err || '未知错误')}`;
+        return 0;
+    }
     const candidates = Array.isArray(candidatesReply?.candidates) ? candidatesReply.candidates : [];
     const available = candidates.filter((c: any) => toNum(c?.cfg_id) > 0 && (toNum(c?.state) === 0 || toNum(c?.state) === 1));
-    if (available.length === 0) return 0;
+    if (diagnostics) {
+        diagnostics.candidateCount = candidates.length;
+        diagnostics.availableCount = available.length;
+    }
+    if (available.length === 0) {
+        if (diagnostics) {
+            const stateSummary = candidates.slice(0, 5).map((c: any) => `#${toNum(c?.cfg_id)}:state=${toNum(c?.state)}`).join(', ');
+            diagnostics.reason = candidates.length === 0
+                ? '暂无员工候选人'
+                : `无可用候选员工（总候选 ${candidates.length}${stateSummary ? `，${stateSummary}` : ''}）`;
+        }
+        return 0;
+    }
     const slotsLeft = maxStaffs - currentStaffs;
     const targets = available.slice(0, slotsLeft).map((c: any) => {
         const tierId = toNum(c?.hire_costs?.[0]?.tier_id) || 1;
@@ -1309,14 +1384,25 @@ async function executeAutoHireStaff(employ: any): Promise<number> {
             cfg_id: toLong(toNum(c.cfg_id)),
         };
     });
-    const reply = await rpc(
-        'gamepb.restaurantpb.RestaurantStaffService',
-        'HireStaff',
-        'RestaurantHireStaffRequest',
-        'RestaurantHireStaffResponse',
-        { targets },
-    );
-    return (Array.isArray(reply?.results) ? reply.results : []).filter((r: any) => toNum(r?.code) === 0).length;
+    try {
+        const reply = await rpc(
+            'gamepb.restaurantpb.RestaurantStaffService',
+            'HireStaff',
+            'RestaurantHireStaffRequest',
+            'RestaurantHireStaffResponse',
+            { targets },
+        );
+        const results = Array.isArray(reply?.results) ? reply.results : [];
+        const hiredCount = results.filter((r: any) => toNum(r?.code) === 0).length;
+        if (hiredCount === 0 && diagnostics) {
+            const codes = results.map((r: any) => toNum(r?.code)).join(',');
+            diagnostics.error = codes ? `HireStaff 返回错误码: ${codes}` : 'HireStaff 未返回成功结果';
+        }
+        return hiredCount;
+    } catch (err: any) {
+        if (diagnostics) diagnostics.error = `HireStaff: ${String(err?.message || err || '未知错误')}`;
+        return 0;
+    }
 }
 
 const triedTrialCombosByDish = new Map<number, Set<string>>();
@@ -1797,12 +1883,15 @@ async function executeAutoTaskLine(restaurant: any, employ: any, selfGid: number
                     }
                 }
             } else if (condType === 2009 && employ) {
-                const hired = await executeAutoHireStaff(employ);
+                const hireDiag: AutoHireDiagnostics = {};
+                const hired = await executeAutoHireStaff(employ, hireDiag);
                 if (hired > 0) {
                     executed += 1;
                     log('餐厅', `任务线驱动：自动雇佣员工 ${hired} 位`, {
                         module: 'restaurant', event: 'restaurant_auto_task_line', result: 'ok', condType, count: hired,
                     });
+                } else {
+                    logHireDiagnostic('任务线驱动雇佣员工', hireDiag);
                 }
             } else if (condType === 2010 || condType === 2011) {
                 const selfCleaned = await executeCleanTrash(restaurant, selfGid);
@@ -2643,13 +2732,12 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
             }
 
             if (auto.restaurant_auto_hire === true && employ) {
-                try {
-                    const count = await executeAutoHireStaff(employ);
-                    if (count > 0) {
-                        log('餐厅', `自动雇佣餐厅员工 ${count} 位`, { module: 'restaurant', event: 'restaurant_hire_staff', result: 'ok', count });
-                    }
-                } catch {
-                    // Ignore auto hire errors.
+                const hireDiag: AutoHireDiagnostics = {};
+                const count = await executeAutoHireStaff(employ, hireDiag);
+                if (count > 0) {
+                    log('餐厅', `自动雇佣餐厅员工 ${count} 位`, { module: 'restaurant', event: 'restaurant_hire_staff', result: 'ok', count });
+                } else {
+                    logHireDiagnostic('自动雇佣餐厅员工', hireDiag);
                 }
             }
 
