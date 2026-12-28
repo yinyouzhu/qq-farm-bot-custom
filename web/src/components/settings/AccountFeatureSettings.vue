@@ -1099,6 +1099,52 @@ watch(() => props.currentAccountId, loadQixiFriends)
               </section>
 
               <section class="border border-gray-100 rounded-lg p-4 space-y-3 dark:border-gray-700">
+                <div class="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 class="text-sm font-medium">
+                      餐厅自动化 (MVP)
+                    </h3>
+                    <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      需先在游戏内解锁餐厅（场景 3）。开启总开关后按巡查间隔自动切换进餐厅处理核心日常，结束后切回原场景。
+                    </div>
+                  </div>
+                  <BaseSwitch v-model="automation.automation.restaurant_enabled" label="启用餐厅自动化" />
+                </div>
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_restock"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动一键补菜"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_process_orders"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动结算到期订单"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_clean_trash"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动清理自家垃圾"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_claim_wage"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动领取打工工资"
+                  />
+                </div>
+                <div class="max-w-xs">
+                  <BaseInput
+                    v-model.number="automation.automation.restaurant_check_minutes"
+                    label="巡查间隔（分钟，1-120）"
+                    type="number"
+                    min="1"
+                    max="120"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                  />
+                </div>
+              </section>
+
+              <section class="border border-gray-100 rounded-lg p-4 space-y-3 dark:border-gray-700">
                 <div>
                   <h3 class="text-sm font-medium">
                     宠物看护

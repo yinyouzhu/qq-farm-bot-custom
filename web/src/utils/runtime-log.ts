@@ -58,6 +58,7 @@ export const LOG_TAG_MODULE: Record<string, string> = {
   好友: 'friend',
   仓库: 'warehouse',
   牧场: 'ranch',
+  餐厅: 'restaurant',
   任务: 'task',
   系统: 'system',
   错误: 'system',

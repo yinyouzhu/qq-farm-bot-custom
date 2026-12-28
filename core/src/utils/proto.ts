@@ -23,6 +23,7 @@ async function loadProto(): Promise<void> {
         getResourcePath('proto', 'animalpb.proto'),
         getResourcePath('proto', 'homesteadpb.proto'),
         getResourcePath('proto', 'ranchpb.proto'),
+        getResourcePath('proto', 'restaurantpb.proto'),
         getResourcePath('proto', 'ranchlabpb.proto'),
         getResourcePath('proto', 'ranchdecorpb.proto'),
         getResourcePath('proto', 'plantpb.proto'),
@@ -73,6 +74,26 @@ async function loadProto(): Promise<void> {
     types.GateMessage = root.lookupType('gatepb.Message');
     types.GateMeta = root.lookupType('gatepb.Meta');
     types.EventMessage = root.lookupType('gatepb.EventMessage');
+
+    for (const name of [
+        'RestaurantSceneExtData',
+        'GetRestaurantRequest',
+        'GetRestaurantReply',
+        'ProcessOrdersRequest',
+        'ProcessOrdersReply',
+        'RestockDishRequest',
+        'RestockDishReply',
+        'CleanTrashRequest',
+        'CleanTrashReply',
+        'GetEmployOverviewRequest',
+        'GetEmployOverviewResponse',
+        'ClaimWageRequest',
+        'ClaimWageResponse',
+        'ClaimEmploymentRewardRequest',
+        'ClaimEmploymentRewardResponse',
+    ]) {
+        types[`Restaurant${name}`] = root.lookupType(`gamepb.restaurantpb.${name}`);
+    }
 
     // 宠物旅行（字段号由抓包反解，见 docs/travel-protocols.md）
     for (const name of [

@@ -1,0 +1,29 @@
+export const RESTAURANT_AUTOMATION_DEFAULTS = {
+    restaurant_enabled: false,
+    restaurant_restock: true,
+    restaurant_process_orders: true,
+    restaurant_clean_trash: true,
+    restaurant_claim_wage: true,
+    restaurant_check_minutes: 5,
+};
+
+export type RestaurantAutomationConfig = typeof RESTAURANT_AUTOMATION_DEFAULTS;
+export const RESTAURANT_SWITCH_KEYS = Object.keys(RESTAURANT_AUTOMATION_DEFAULTS).filter(
+    key => typeof RESTAURANT_AUTOMATION_DEFAULTS[key as keyof RestaurantAutomationConfig] === 'boolean',
+);
+
+export function isRestaurantActionActive(input: Partial<RestaurantAutomationConfig> | null | undefined, key: string): boolean {
+    if (!input || input.restaurant_enabled !== true) return false;
+    return input[key as keyof RestaurantAutomationConfig] === true;
+}
+
+export function normalizeRestaurantSetting(key: string, value: unknown): boolean | number | undefined {
+    if (RESTAURANT_SWITCH_KEYS.includes(key))
+        return value === true;
+    if (key === 'restaurant_check_minutes') {
+        const n = Math.trunc(Number(value));
+        if (!Number.isFinite(n)) return RESTAURANT_AUTOMATION_DEFAULTS.restaurant_check_minutes;
+        return Math.max(1, Math.min(120, n));
+    }
+    return undefined;
+}

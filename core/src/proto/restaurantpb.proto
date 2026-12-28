@@ -1,0 +1,145 @@
+syntax = "proto3";
+
+package gamepb.restaurantpb;
+
+import "corepb.proto";
+
+message RestaurantEmpty {}
+
+message DishSlot {
+    int64 slot_id = 1;
+    bool unlocked = 2;
+    int32 slot_type = 3;
+    int64 dish_id = 4;
+    int64 remaining = 5;
+    int64 capacity = 6;
+}
+
+message DishSlots {
+    repeated DishSlot main_slot = 1;
+    repeated DishSlot side_slot = 2;
+}
+
+message Order {
+    int64 order_id = 1;
+    int64 place_id = 2;
+    int64 main_dish_id = 3;
+    int64 side_dish_id = 4;
+    int64 created_at_ms = 5;
+    int64 checkout_at_ms = 6;
+    int64 client_order_id = 7;
+}
+
+message PlaceOrder {
+    int64 place_id = 1;
+    int64 client_order_id = 2;
+}
+
+message Trash {
+    int64 trash_id = 1;
+    int64 placer_gid = 2;
+    corepb.Item item = 3;
+    int64 appearance_id = 4;
+}
+
+message SocialView {
+    repeated Trash trashes = 1;
+    int64 remaining_throw_times = 2;
+    int64 remaining_capacity = 4;
+}
+
+message Restaurant {
+    int32 status = 2;
+    DishSlots dish_slots = 4;
+    repeated Order open_orders = 5;
+    SocialView social = 12;
+}
+
+message RestaurantSceneExtData {
+    Restaurant restaurant = 2;
+}
+
+message GetRestaurantRequest {}
+
+message GetRestaurantReply {
+    Restaurant restaurant = 1;
+}
+
+message ProcessOrdersRequest {
+    repeated PlaceOrder orders = 1;
+    repeated int64 checkout_order_ids = 2;
+    int64 timestamp = 3;
+}
+
+message ProcessOrdersReply {
+    repeated Order accepted_orders = 1;
+    DishSlots dish_slots = 5;
+}
+
+message RestockDishSlot {
+    int64 slot_id = 1;
+    int64 dish_id = 2;
+    int64 count = 3;
+}
+
+message RestockDishRequest {
+    RestockDishSlot slot = 1;
+    RestaurantEmpty all = 2;
+}
+
+message RestockDishReply {
+    repeated DishSlot slots = 1;
+    repeated corepb.Item costs = 2;
+}
+
+message CleanTrashRequest {
+    int64 host_gid = 1;
+    repeated int64 trash_ids = 2;
+}
+
+message CleanTrashReply {
+    repeated corepb.Item rewards = 1;
+}
+
+message Employment {
+    int64 employment_id = 1;
+    int64 start_at = 5;
+    int64 end_at = 6;
+    int64 expect_wage = 7;
+    int64 actual_wage = 8;
+    int32 status = 9;
+    int64 work_sec = 10;
+    int32 reason = 11;
+    int32 job = 13;
+    int64 settled_wage = 14;
+}
+
+message EmployeeState {
+    int32 hire_state = 1;
+    repeated Employment active = 2;
+    repeated Employment history = 3;
+}
+
+message GetEmployOverviewRequest {}
+
+message GetEmployOverviewResponse {
+    EmployeeState employee_state = 2;
+}
+
+message ClaimWageRequest {
+    repeated int64 employment_ids = 1;
+}
+
+message ClaimWageResponse {
+    repeated int64 employment_ids = 1;
+    corepb.Item wage = 2;
+}
+
+message ClaimEmploymentRewardRequest {
+    repeated int64 employment_ids = 1;
+}
+
+message ClaimEmploymentRewardResponse {
+    repeated int64 employment_ids = 1;
+    repeated corepb.Item rewards = 2;
+}

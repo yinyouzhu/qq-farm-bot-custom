@@ -1,0 +1,71 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+
+const { loadProto, types } = require('../dist/utils/proto');
+const {
+    RESTAURANT_AUTOMATION_DEFAULTS,
+    isRestaurantActionActive,
+    normalizeRestaurantSetting,
+} = require('../dist/config/restaurant-automation');
+const restaurant = require('../dist/services/restaurant');
+
+test('restaurantpb proto types load and round-trip scene ext data', async () => {
+    await loadProto();
+    assert.ok(types.RestaurantRestaurantSceneExtData);
+    assert.ok(types.RestaurantGetRestaurantRequest);
+    assert.ok(types.RestaurantProcessOrdersRequest);
+    assert.ok(types.RestaurantRestockDishRequest);
+    assert.ok(types.RestaurantCleanTrashRequest);
+    assert.ok(types.RestaurantClaimWageRequest);
+
+    const extBytes = types.RestaurantRestaurantSceneExtData.encode(types.RestaurantRestaurantSceneExtData.create({
+        restaurant: {
+            status: 1,
+            dish_slots: {
+                main_slot: [{ slot_id: 1, unlocked: true, slot_type: 1, dish_id: 101, remaining: 2, capacity: 10 }],
+                side_slot: [],
+            },
+            open_orders: [{ order_id: 5001, place_id: 1, main_dish_id: 101, checkout_at_ms: 1700000000000 }],
+            social: { trashes: [{ trash_id: 9001, placer_gid: 10002 }] },
+        },
+    })).finish();
+
+    const loginBytes = types.PlayerSceneLoginReply.encode(types.PlayerSceneLoginReply.create({
+        global_scene_id: 3,
+        server_time: 1700000000,
+        restaurant_scene_ext_data: extBytes,
+    })).finish();
+
+    const decodedLogin = types.PlayerSceneLoginReply.decode(loginBytes);
+    assert.equal(decodedLogin.global_scene_id, 3);
+    assert.ok(decodedLogin.restaurant_scene_ext_data.length > 0);
+
+    const decodedExt = types.RestaurantRestaurantSceneExtData.decode(decodedLogin.restaurant_scene_ext_data);
+    assert.equal(decodedExt.restaurant.open_orders.length, 1);
+    assert.equal(Number(decodedExt.restaurant.open_orders[0].order_id), 5001);
+    assert.equal(decodedExt.restaurant.social.trashes.length, 1);
+});
+
+test('restaurant automation defaults and setting normalization', () => {
+    assert.equal(RESTAURANT_AUTOMATION_DEFAULTS.restaurant_enabled, false);
+    assert.equal(isRestaurantActionActive(RESTAURANT_AUTOMATION_DEFAULTS, 'restaurant_restock'), false);
+    assert.equal(isRestaurantActionActive({ ...RESTAURANT_AUTOMATION_DEFAULTS, restaurant_enabled: true }, 'restaurant_restock'), true);
+    assert.equal(normalizeRestaurantSetting('restaurant_check_minutes', 0), 1);
+    assert.equal(normalizeRestaurantSetting('restaurant_check_minutes', 999), 120);
+    assert.equal(normalizeRestaurantSetting('restaurant_restock', 'yes'), false);
+});
+
+test('collectRestockableSlots filters unlocked non-full dish slots', () => {
+    const restockable = restaurant.collectRestockableSlots({
+        main_slot: [
+            { slot_id: 1, unlocked: true, dish_id: 101, remaining: 3, capacity: 10 },
+            { slot_id: 2, unlocked: true, dish_id: 102, remaining: 10, capacity: 10 },
+            { slot_id: 3, unlocked: false, dish_id: 103, remaining: 0, capacity: 10 },
+            { slot_id: 4, unlocked: true, dish_id: 0, remaining: 0, capacity: 10 },
+        ],
+        side_slot: [
+            { slot_id: 5, unlocked: true, dish_id: 201, remaining: 0, capacity: 5 },
+        ],
+    });
+    assert.deepEqual(restockable.map(s => s.slot_id), [1, 5]);
+});

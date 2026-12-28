@@ -192,7 +192,7 @@ function createRuntimeState(options: RuntimeStateOptions) {
                 const logTag = String(l.tag || '');
                 const TAG_MODULE: Record<string, string> = {
                     '农场': 'farm', '好友': 'friend', '仓库': 'warehouse',
-                    '牧场': 'ranch', '任务': 'task', '系统': 'system', '错误': 'system',
+                    '牧场': 'ranch', '餐厅': 'restaurant', '任务': 'task', '系统': 'system', '错误': 'system',
                     'QQ机器人': 'qqbot',
                 };
                 const tagModule = TAG_MODULE[logTag] || '';

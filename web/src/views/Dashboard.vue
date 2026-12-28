@@ -90,6 +90,7 @@ const modules = [
   { label: '全部模块', value: '' },
   { label: '农场', value: 'farm' },
   { label: '牧场', value: 'ranch' },
+  { label: '餐厅', value: 'restaurant' },
   { label: '好友', value: 'friend' },
   { label: '仓库', value: 'warehouse' },
   { label: '商城', value: 'shop' },

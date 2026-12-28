@@ -1,6 +1,7 @@
 import type { AccountConfig, AutomationConfig, BagSeedFallbackStrategy, FertilizerLandType, FertilizerMode, IntervalConfig, PlantingStrategy, QuietHoursConfig } from '../types/config';
 const { parseHourOfDay } = require('../utils/hour-of-day');
 const { RANCH_AUTOMATION_DEFAULTS, normalizeRanchSetting, migrateRanchMarketAutomation, migrateRanchMasterAutomation } = require('./ranch-automation');
+const { RESTAURANT_AUTOMATION_DEFAULTS, normalizeRestaurantSetting } = require('./restaurant-automation');
 const { normalizeTravelSwitches } = require('./travel-activity-window');
 const { normalizeQingMeiSwitches } = require('./qingmei-activity-window');
 const {
@@ -26,6 +27,7 @@ const DEFAULT_FRIENDS_LIST_CACHE_TTL_SEC: number = 60;
 const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
     automation: {
         ...RANCH_AUTOMATION_DEFAULTS,
+        ...RESTAURANT_AUTOMATION_DEFAULTS,
         farm: true,
         farm_harvest_tiangong: true,
         farm_push: true,
@@ -472,6 +474,8 @@ function normalizeAccountConfig(input: unknown, fallback: AccountConfig = DEFAUL
                 cfg.automation.fertilizer_land_types = normalizeFertilizerLandTypes(v, cfg.automation.fertilizer_land_types);
             } else if (k.startsWith('ranch_')) {
                 (cfg.automation as any)[k] = normalizeRanchSetting(k, v);
+            } else if (k.startsWith('restaurant_')) {
+                (cfg.automation as any)[k] = normalizeRestaurantSetting(k, v);
             } else if (k === 'fertilizer_smart_seconds') {
                 cfg.automation.fertilizer_smart_seconds = Math.max(30, Math.min(3600, Number(v) || 300));
             } else if (k === 'travel_auto_invite_uids' || k === 'travel_auto_accept_uids') {

@@ -17,6 +17,7 @@ const { performDailyMonthCardGift, getMonthCardDailyState } = require('../servic
 const { performDailyVipGift, getVipDailyState } = require('../services/qqvip');
 const { runExclusiveAutomationTask } = require('../services/automation-lock');
 const ranchAutomation = require('../services/ranch/automation');
+const restaurantAutomation = require('../services/restaurant');
 const illustratedAutomation = require('../services/illustrated-automation');
 const { isRanchMarketEnabled, isRanchActionActive, isRanchMarketCurrencyEnabled, RANCH_MARKET_SWITCH_BY_CURRENCY } = require('../config/ranch-automation');
 const { createScheduler, getSchedulerRegistrySnapshot } = require('../services/scheduler');
@@ -145,6 +146,8 @@ let initialFarmCheckDone = false;
 let initialFriendCheckDone = false;
 let ranchDeferredUntil = 0;
 let ranchStarvedSince = 0;
+let restaurantRoutineQueued = false;
+let restaurantDeferredUntil = 0;
 
 function ranchNextRunAt(): number {
     // 首轮农场和好友巡查先完成；长好友轮次的访问间隔也不插入场景切换。
@@ -215,6 +218,46 @@ function runRanchRoutine(detached = false): Promise<void> {
         }));
     }, { detached }).finally(() => {
         ranchRoutineQueued = false;
+        scheduleUnifiedNextTick();
+    });
+}
+
+function restaurantNextRunAt(): number {
+    if (!unifiedSchedulerRunning || restaurantRoutineQueued || farmTaskRunning || friendTaskRunning
+        || ranchRoutineQueued || !initialFarmCheckDone || !initialFriendCheckDone) return Infinity;
+    return Math.max(restaurantAutomation.getRoutineState().nextCheckAt, restaurantDeferredUntil);
+}
+
+function runRestaurantRoutine(detached = false): Promise<void> {
+    if (!session.loginReady || Date.now() < restaurantNextRunAt()) return Promise.resolve();
+    const generation = session.runtimeGeneration;
+    restaurantRoutineQueued = true;
+    return runExclusiveAutomationTask('restaurant_routine', async () => {
+        if (!session.loginReady || generation !== session.runtimeGeneration) return;
+        const state = restaurantAutomation.getRoutineState();
+        if (state.doneToday || Date.now() < state.nextCheckAt) {
+            restaurantAutomation.setStarvedSince(0);
+            return;
+        }
+        const now = Date.now();
+        if (!restaurantAutomation.getStarvedSince()) restaurantAutomation.setStarvedSince(now);
+        const starved = now - restaurantAutomation.getStarvedSince() >= 15_000;
+        if (farmTaskRunning || friendTaskRunning || ranchRoutineQueued || (!starved && now >= Math.min(nextFarmRunAt, nextFriendRunAt))) return;
+        const deferMs = nextBusinessTickDeferMs('ranch');
+        if (deferMs > 0) {
+            restaurantDeferredUntil = now + deferMs;
+            return;
+        }
+        if (!starved && !isGatewayIdleForLowPriority(getGatewayLoad())) {
+            restaurantDeferredUntil = now + 1000;
+            return;
+        }
+        restaurantAutomation.setStarvedSince(0);
+        await runWithRequestClass('friend', () => restaurantAutomation.run({
+            canContinue: () => session.loginReady && generation === session.runtimeGeneration && isGatewayHealthyForBusiness(getGatewayLoad()),
+        }));
+    }, { detached }).finally(() => {
+        restaurantRoutineQueued = false;
         scheduleUnifiedNextTick();
     });
 }
@@ -452,7 +495,7 @@ async function runUnifiedTick(): Promise<void> {
     const now = Date.now();
     const dueFarm = now >= nextFarmRunAt;
     const dueFriend = now >= nextFriendRunAt;
-    if (!dueFarm && !dueFriend && now < ranchNextRunAt()) return;
+    if (!dueFarm && !dueFriend && now < ranchNextRunAt() && now < restaurantNextRunAt()) return;
 
     const auto = getAutomation();
     // 好友按单次访问持锁，等待间隔不阻塞后续农场巡查。
@@ -460,6 +503,7 @@ async function runUnifiedTick(): Promise<void> {
     if (!unifiedSchedulerRunning || !session.loginReady || generation !== session.runtimeGeneration) return;
     if (dueFriend && !friendTaskRunning) void runFriendTick(auto);
     void runRanchRoutine(true).catch((error: any) => logWarn('牧场', `牧场例程失败：${error.message}`));
+    void runRestaurantRoutine(true).catch((error: any) => logWarn('餐厅', `餐厅例程失败：${error.message}`));
 }
 
 function scheduleUnifiedNextTick(): void {
@@ -474,6 +518,7 @@ function scheduleUnifiedNextTick(): void {
         farmTaskRunning ? Number.POSITIVE_INFINITY : (Number(nextFarmRunAt) || (now + 1000)),
         friendTaskRunning ? Number.POSITIVE_INFINITY : (Number(nextFriendRunAt) || (now + 1000)),
         ranchNextRunAt(),
+        restaurantNextRunAt(),
     );
     if (!Number.isFinite(nextAt)) return;
     const delayMs = Math.max(1000, nextAt - now); // 最低 1 秒
@@ -833,6 +878,9 @@ function applyRuntimeConfig(snapshot: any, syncNow: boolean = false): number {  
     const ranchChanged = Object.keys(nextRanchAuto).some((key: string) => key.startsWith('ranch_')
         && JSON.stringify((nextRanchAuto as any)[key]) !== JSON.stringify((prevAuto as any)[key]));
     if (ranchChanged) ranchAutomation.resetSchedule();
+    const restaurantChanged = Object.keys(nextRanchAuto).some((key: string) => key.startsWith('restaurant_')
+        && (nextRanchAuto as any)[key] !== (prevAuto as any)[key]);
+    if (restaurantChanged) restaurantAutomation.resetSchedule();
     if (rev > appliedConfigRevision) appliedConfigRevision = rev;
 
     // 优先使用本次下发的间隔，避免 worker 内部 store 漂移导致回退默认值
@@ -1000,6 +1048,7 @@ async function startBot(config: any): Promise<void> {
         session.markLoginReady();
         // 每次登录都重新排队一次集市检查：轮次状态属于本次会话，不能沿用上次连接的判断。
         ranchAutomation.resetSchedule();
+        restaurantAutomation.resetSchedule();
         if (onSellGain) {
             networkEvents.off('sell', onSellGain);
         }
