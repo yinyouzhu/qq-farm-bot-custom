@@ -262,12 +262,12 @@ function summaryTags(key: ModuleKey) {
       'restaurant_pay_tuition', 'restaurant_evict_learners',
     ]
     const activeCount = restKeys.filter(k => automation.value.automation[k] === true).length
-    const mins = Math.max(1, Math.min(120, Math.trunc(Number(automation.value.automation.restaurant_check_minutes) || 5)))
+    const secs = Math.max(5, Math.min(7200, Math.trunc(Number(automation.value.automation.restaurant_check_seconds) || 300)))
     return [
       paused ? '总开关已暂停' : `已开 ${activeCount}/${restKeys.length} 项`,
       `好友餐厅${automation.value.automation.restaurant_friend_enabled === true ? '开' : '关'}`,
       `偷师派遣${automation.value.automation.restaurant_study_dispatch === true ? '开' : '关'}`,
-      `巡查间隔 ${mins} 分钟`,
+      `巡查间隔 ${secs} 秒`,
     ]
   }
   return [
@@ -1123,11 +1123,11 @@ watch(() => props.currentAccountId, loadQixiFriends)
                 </div>
                 <div class="max-w-xs">
                   <BaseInput
-                    v-model.number="automation.automation.restaurant_check_minutes"
-                    label="巡查间隔（分钟，1-120）"
+                    v-model.number="automation.automation.restaurant_check_seconds"
+                    label="巡查间隔（秒，5-7200）"
                     type="number"
-                    min="1"
-                    max="120"
+                    min="5"
+                    max="7200"
                     :disabled="saving || automation.automation.restaurant_enabled !== true"
                   />
                 </div>

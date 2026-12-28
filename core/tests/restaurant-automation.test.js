@@ -96,8 +96,8 @@ test('restaurant automation defaults and setting normalization', () => {
     assert.equal(isRestaurantActionActive({ ...RESTAURANT_AUTOMATION_DEFAULTS, restaurant_enabled: true }, 'restaurant_pay_tuition'), true);
     assert.equal(normalizeRestaurantSetting('restaurant_auto_hire', true), true);
     assert.equal(normalizeRestaurantSetting('restaurant_trust_check', true), true);
-    assert.equal(normalizeRestaurantSetting('restaurant_check_minutes', 0), 1);
-    assert.equal(normalizeRestaurantSetting('restaurant_check_minutes', 999), 120);
+    assert.equal(normalizeRestaurantSetting('restaurant_check_seconds', 0), 5);
+    assert.equal(normalizeRestaurantSetting('restaurant_check_seconds', 99999), 7200);
     assert.equal(normalizeRestaurantSetting('restaurant_restock', 'yes'), false);
 });
 

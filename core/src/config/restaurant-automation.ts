@@ -19,7 +19,7 @@ export const RESTAURANT_AUTOMATION_DEFAULTS = {
     restaurant_study_dispatch: false,
     restaurant_pay_tuition: true,
     restaurant_evict_learners: false,
-    restaurant_check_minutes: 5,
+    restaurant_check_seconds: 300,
 };
 
 export type RestaurantAutomationConfig = typeof RESTAURANT_AUTOMATION_DEFAULTS;
@@ -35,10 +35,10 @@ export function isRestaurantActionActive(input: Partial<RestaurantAutomationConf
 export function normalizeRestaurantSetting(key: string, value: unknown): boolean | number | undefined {
     if (RESTAURANT_SWITCH_KEYS.includes(key))
         return value === true;
-    if (key === 'restaurant_check_minutes') {
+    if (key === 'restaurant_check_seconds') {
         const n = Math.trunc(Number(value));
-        if (!Number.isFinite(n)) return RESTAURANT_AUTOMATION_DEFAULTS.restaurant_check_minutes;
-        return Math.max(1, Math.min(120, n));
+        if (!Number.isFinite(n)) return RESTAURANT_AUTOMATION_DEFAULTS.restaurant_check_seconds;
+        return Math.max(5, Math.min(7200, n));
     }
     return undefined;
 }

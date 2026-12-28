@@ -63,7 +63,7 @@ const defaultAutomation = {
   restaurant_study_dispatch: false,
   restaurant_pay_tuition: true,
   restaurant_evict_learners: false,
-  restaurant_check_minutes: 5,
+  restaurant_check_seconds: 300,
   qixi_bridge_build: false,
   qixi_sachet_gift: false,
   qixi_friend_priority: [] as number[],

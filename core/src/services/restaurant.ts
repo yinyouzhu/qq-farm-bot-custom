@@ -1396,9 +1396,9 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
     const state = getRoutineState();
     if (state.doneToday) return;
 
-    const auto: RestaurantAutomationConfig = getAutomation();
-    const checkMinutes = Math.max(1, toNum(auto.restaurant_check_minutes) || 5);
-    nextCheckAt = Date.now() + checkMinutes * 60_000;
+    const auto: any = getAutomation();
+    const checkSeconds = Math.max(5, toNum(auto.restaurant_check_seconds) || (toNum(auto.restaurant_check_minutes) ? toNum(auto.restaurant_check_minutes) * 60 : 300));
+    nextCheckAt = Date.now() + checkSeconds * 1000;
 
     if (options.canContinue?.() === false) {
         nextCheckAt = Date.now() + SCENE_REENTRY_MS;
@@ -1628,7 +1628,7 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
             }
         });
     } catch (error: any) {
-        nextCheckAt = Date.now() + Math.max(checkMinutes, 10) * 60_000;
+        nextCheckAt = Date.now() + Math.max(checkSeconds, 600) * 1000;
         log('餐厅', `餐厅巡查失败：${error?.message || error}`, {
             module: 'restaurant', event: 'restaurant_automation', result: 'error',
         });
