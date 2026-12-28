@@ -37,6 +37,12 @@ function getRoutineState(): { doneToday: boolean; nextCheckAt: number } {
         || auto.restaurant_study_recall === true
         || auto.restaurant_study_dispatch === true
         || auto.restaurant_evict_learners === true
+        || auto.restaurant_auto_hire === true
+        || auto.restaurant_trust_check === true
+        || auto.restaurant_auto_research === true
+        || auto.restaurant_auto_replace_dish === true
+        || auto.restaurant_auto_task_line === true
+        || auto.restaurant_auto_furniture === true
         || (auto.restaurant_friend_enabled === true && (auto.restaurant_friend_clean === true || auto.restaurant_friend_mooch === true));
     if (!anySubOn) {
         return { doneToday: true, nextCheckAt: Infinity };
@@ -124,6 +130,31 @@ async function fetchGrowthFundEntry(): Promise<any | null> {
     return null;
 }
 
+function collectGrowthFundChildTasks(entry: any) {
+    const children = Array.isArray(entry?.children) ? entry.children : [];
+    const tasks: Array<{ activityId: number; taskId: number; desc: string }> = [];
+    const tiers: Array<{ activityId: number; tierId: number }> = [];
+    for (const child of children) {
+        const actId = toNum(child?.activity?.id ?? child?.activity?.activity_id);
+        if (actId <= 0) continue;
+        const body = child?.data?.task || child?.task;
+        if (!body) continue;
+        for (const t of Array.isArray(body.tasks) ? body.tasks : []) {
+            const taskId = toNum(t?.task_id);
+            if (taskId > 0 && toNum(t?.status) === 1) {
+                tasks.push({ activityId: actId, taskId, desc: String(t?.desc || `任务#${taskId}`) });
+            }
+        }
+        for (const tier of Array.isArray(body.tiers) ? body.tiers : []) {
+            const tierId = toNum(tier?.tier_id);
+            if (tierId > 0 && toNum(tier?.status) === 1) {
+                tiers.push({ activityId: actId, tierId });
+            }
+        }
+    }
+    return { tasks, tiers };
+}
+
 function normalizeGrowthFund(entry: any) {
     if (!entry?.data?.growth_fund) return null;
     const fund = entry.data.growth_fund;
@@ -133,42 +164,100 @@ function normalizeGrowthFund(entry: any) {
         claimed: toNum(tier?.state) === 3,
         claimable: toNum(tier?.state) === 2,
     }));
-    const claimableCount = tiers.filter((t: any) => t.claimable).length;
+    const childTasks = collectGrowthFundChildTasks(entry);
+    const claimableTierCount = tiers.filter((t: any) => t.claimable).length;
+    const claimableTaskCount = childTasks.tasks.length + childTasks.tiers.length;
     return {
         activityId: String(entry?.activity?.id || ''),
         title: String(entry?.activity?.name || '爆单计划'),
         unlocked: !!fund.unlocked,
         totalTiers: tiers.length,
         claimedCount: tiers.filter((t: any) => t.claimed).length,
-        claimableCount,
+        claimableTierCount,
+        claimableTaskCount,
+        claimableCount: claimableTierCount + claimableTaskCount,
         tiers,
     };
 }
 
-async function executeClaimGrowthFund(): Promise<{ claimedCount: number; title: string }> {
-    const entry = await fetchGrowthFundEntry();
+async function executeClaimGrowthFund(): Promise<{ claimedCount: number; claimedTiers: number; claimedTasks: number; title: string }> {
+    let entry = await fetchGrowthFundEntry();
+    if (!entry) return { claimedCount: 0, claimedTiers: 0, claimedTasks: 0, title: '爆单计划' };
+    const title = String(entry?.activity?.name || '爆单计划');
+
+    // 1. 先领取爆单计划子活动中的已完成任务与阶段奖励（领取后可能推高战令进度并解锁新档位）
+    let claimedTasks = 0;
+    const childTasks = collectGrowthFundChildTasks(entry);
+    if (types.ActivityTaskClaimRequest) {
+        for (const t of childTasks.tasks) {
+            try {
+                const opBody = types.ActivityTaskClaimRequest.encode(
+                    types.ActivityTaskClaimRequest.create({
+                        activity_id: t.activityId,
+                        operate_type: 82,
+                        task_claim: { task_id: t.taskId },
+                    }),
+                ).finish();
+                await network.sendMsgAsync('gamepb.activitypb.ActivityService', 'Operate', Buffer.from(opBody));
+                claimedTasks += 1;
+                log('餐厅', `领取「${title}」任务「${t.desc}」奖励（标准领取）`, {
+                    module: 'restaurant', event: 'restaurant_growth_fund', result: 'ok', claimMode: 'standard', taskId: t.taskId,
+                });
+            } catch {
+                // Ignore unclaimable child task errors.
+            }
+        }
+    }
+    if (types.ActivityTaskTierClaimRequest) {
+        for (const tier of childTasks.tiers) {
+            try {
+                const opBody = types.ActivityTaskTierClaimRequest.encode(
+                    types.ActivityTaskTierClaimRequest.create({
+                        activity_id: tier.activityId,
+                        operate_type: 83,
+                        task_tier_claim: { tier_id: tier.tierId },
+                    }),
+                ).finish();
+                await network.sendMsgAsync('gamepb.activitypb.ActivityService', 'Operate', Buffer.from(opBody));
+                claimedTasks += 1;
+                log('餐厅', `领取「${title}」任务阶段 #${tier.tierId} 奖励（标准领取）`, {
+                    module: 'restaurant', event: 'restaurant_growth_fund', result: 'ok', claimMode: 'standard', tierId: tier.tierId,
+                });
+            } catch {
+                // Ignore unclaimable child tier errors.
+            }
+        }
+    }
+
+    if (claimedTasks > 0) {
+        entry = (await fetchGrowthFundEntry()) || entry;
+    }
+
+    // 2. 领取爆单计划战令可领档位（operate_type 76 一次领取所有可领档）
     const normalized = normalizeGrowthFund(entry);
-    if (!normalized || !normalized.activityId || normalized.claimableCount <= 0) {
-        return { claimedCount: 0, title: normalized?.title || '爆单计划' };
+    let claimedTiers = 0;
+    if (normalized && normalized.activityId && normalized.claimableTierCount > 0 && types.TravelGrowthFundOperateRequest && types.ActivityOperateReply) {
+        const req = types.TravelGrowthFundOperateRequest.encode(types.TravelGrowthFundOperateRequest.fromObject({
+            activity_id: normalized.activityId,
+            operate_type: 76,
+        })).finish();
+        const { body, meta } = await network.sendMsgAsync('gamepb.activitypb.ActivityService', 'Operate', Buffer.from(req));
+        if (Number(meta?.error_code ?? 0) !== 0) {
+            throw new Error(String(meta?.error_message || `爆单计划领取失败 code=${meta?.error_code}`));
+        }
+        types.ActivityOperateReply.decode(body);
+        claimedTiers = normalized.claimableTierCount;
+        log('餐厅', `领取「${normalized.title}」档位奖励 ${claimedTiers} 档（标准领取）`, {
+            module: 'restaurant', event: 'restaurant_growth_fund', result: 'ok', claimMode: 'standard', count: claimedTiers,
+        });
     }
-    if (!types.TravelGrowthFundOperateRequest || !types.ActivityOperateReply) {
-        return { claimedCount: 0, title: normalized.title };
-    }
-    const req = types.TravelGrowthFundOperateRequest.encode(types.TravelGrowthFundOperateRequest.fromObject({
-        activity_id: normalized.activityId,
-        operate_type: 76,
-    })).finish();
-    const { body, meta } = await network.sendMsgAsync('gamepb.activitypb.ActivityService', 'Operate', Buffer.from(req));
-    if (Number(meta?.error_code ?? 0) !== 0) {
-        throw new Error(String(meta?.error_message || `爆单计划领取失败 code=${meta?.error_code}`));
-    }
-    types.ActivityOperateReply.decode(body);
-    return { claimedCount: normalized.claimableCount, title: normalized.title };
+
+    return { claimedCount: claimedTiers + claimedTasks, claimedTiers, claimedTasks, title: normalized?.title || title };
 }
 
 async function executeClaimRestaurantTasks(): Promise<number> {
     if (!types.TaskInfoRequest || !types.TaskInfoReply) return 0;
-    const taskReq = types.TaskInfoRequest.encode(types.TaskInfoRequest.create({})).finish();
+    const taskReq = types.TaskInfoRequest.encode(types.TaskInfoRequest.create({ global_scene_id: 3 })).finish();
     const { body: replyBody } = await network.sendMsgAsync('gamepb.taskpb.TaskService', 'TaskInfo', taskReq);
     const reply = types.TaskInfoReply.decode(replyBody);
     const info = reply?.task_info;
@@ -187,16 +276,19 @@ async function executeClaimRestaurantTasks(): Promise<number> {
     for (const task of claimableTasks) {
         const taskId = toNum(task.id);
         if (taskId <= 0) continue;
+        const taskLabel = String(task?.desc || `任务#${taskId}`);
+        const shareMult = Math.max(1, toNum(task.share_multiple) || 1);
         try {
-            const doShared = toNum(task.share_multiple) > 1;
+            let actualDoubled = shareMult > 1;
             try {
                 const req = types.ClaimTaskRewardRequest.encode(types.ClaimTaskRewardRequest.create({
                     id: toLong(taskId),
-                    do_shared: doShared,
+                    do_shared: actualDoubled,
                 })).finish();
                 await network.sendMsgAsync('gamepb.taskpb.TaskService', 'ClaimTaskReward', req);
             } catch (err) {
-                if (!doShared) throw err;
+                if (!actualDoubled) throw err;
+                actualDoubled = false;
                 const fallbackReq = types.ClaimTaskRewardRequest.encode(types.ClaimTaskRewardRequest.create({
                     id: toLong(taskId),
                     do_shared: false,
@@ -204,6 +296,14 @@ async function executeClaimRestaurantTasks(): Promise<number> {
                 await network.sendMsgAsync('gamepb.taskpb.TaskService', 'ClaimTaskReward', fallbackReq);
             }
             claimedCount += 1;
+            log('餐厅', `领取餐厅任务「${taskLabel}」奖励（${actualDoubled ? `分享翻倍领取 x${shareMult}倍` : '标准领取'}）`, {
+                module: 'restaurant',
+                event: 'restaurant_task',
+                result: 'ok',
+                taskId,
+                claimMode: actualDoubled ? 'double' : 'standard',
+                shareMultiple: actualDoubled ? shareMult : 1,
+            });
         } catch {
             // Skip single task failure so others still claim.
         }
@@ -212,10 +312,10 @@ async function executeClaimRestaurantTasks(): Promise<number> {
     const actives = Array.isArray(info.actives) ? info.actives : [];
     for (const active of actives) {
         const activeType = toNum(active?.type);
-        const curPoint = toNum(active?.cur_point);
+        const curPoint = toNum(active?.progress ?? active?.cur_point);
         const rewards = Array.isArray(active?.rewards) ? active.rewards : [];
         const pointIds = rewards
-            .filter((r: any) => toNum(r?.status) === 2 || (toNum(r?.status) === 0 && toNum(r?.need_point) > 0 && curPoint >= toNum(r?.need_point)))
+            .filter((r: any) => toNum(r?.status) === 2 || (toNum(r?.status) === 0 && toNum(r?.need_progress ?? r?.need_point) > 0 && curPoint >= toNum(r?.need_progress ?? r?.need_point)))
             .map((r: any) => toNum(r?.point_id))
             .filter((id: number) => id > 0);
         if (pointIds.length > 0 && types.ClaimDailyRewardRequest) {
@@ -226,6 +326,13 @@ async function executeClaimRestaurantTasks(): Promise<number> {
                 })).finish();
                 await network.sendMsgAsync('gamepb.taskpb.TaskService', 'ClaimDailyReward', req);
                 claimedCount += pointIds.length;
+                log('餐厅', `领取餐厅活跃度奖励 ${pointIds.length} 档（标准领取）`, {
+                    module: 'restaurant',
+                    event: 'restaurant_task',
+                    result: 'ok',
+                    count: pointIds.length,
+                    claimMode: 'standard',
+                });
             } catch {
                 // Ignore daily point claim failure.
             }
@@ -430,8 +537,17 @@ function normalizeRestaurantSnapshot(
             activeLayoutId: toNum(layoutSetReply?.layout_set?.active_layout_id),
         } : null,
         recipeOverview: recipeOverviewReply ? {
-            restockThresholdPermyriad: toNum(recipeOverviewReply?.restock_threshold_permyriad),
-            lowStockThresholdPermyriad: toNum(recipeOverviewReply?.low_stock_threshold_permyriad),
+            cuisineId: toNum(recipeOverviewReply?.cuisine_id),
+            cuisineChangesUsed: toNum(recipeOverviewReply?.cuisine_changes_used),
+            restockThresholdPermyriad: toNum(recipeOverviewReply?.settings?.restock_threshold_permyriad),
+            lowStockThresholdPermyriad: toNum(recipeOverviewReply?.settings?.low_stock_threshold_permyriad),
+            recipes: Object.values(recipeOverviewReply?.recipes || {}).map((r: any) => ({
+                dishId: toNum(r?.dish_id),
+                recipeState: toNum(r?.recipe_state),
+                proficiency: toNum(r?.proficiency),
+                canReveal: r?.trial_progress?.can_reveal === true,
+                endAtMs: toNum(r?.research_progress?.end_at_ms),
+            })),
         } : null,
         offlineSettlement: offline ? {
             offlineSeconds: toNum(offline.offline_seconds),
@@ -738,8 +854,20 @@ async function executeRecallCompletedStudies(studyDispatches: any): Promise<numb
 }
 
 async function executeDispatchStudyToFriends(selfGid: number): Promise<{ hostGid: number; dishId: number } | null> {
-    const gids: number[] = (getKnownFriendGids() || []).map(toNum).filter((g: number) => g > 0 && g !== selfGid);
-    for (const hostGid of gids.slice(0, 10)) {
+    let gids: number[] = (getKnownFriendGids() || []).map(toNum).filter((g: number) => g > 0 && g !== selfGid);
+    if (gids.length === 0 && types.GetGameFriendsRequest && types.GetGameFriendsReply) {
+        try {
+            const freq = types.GetGameFriendsRequest.encode(types.GetGameFriendsRequest.create({})).finish();
+            const { body: fbody } = await network.sendMsgAsync('gamepb.friendpb.FriendService', 'GetGameFriends', freq);
+            const freply = types.GetGameFriendsReply.decode(fbody);
+            gids = (Array.isArray(freply?.game_friends) ? freply.game_friends : [])
+                .map((f: any) => toNum(f?.gid))
+                .filter((g: number) => g > 0 && g !== selfGid);
+        } catch {
+            // Ignore friend sync failure.
+        }
+    }
+    for (const hostGid of gids.slice(0, 30)) {
         try {
             const reply = await rpc(
                 'gamepb.restaurantpb.RestaurantStudyService',
@@ -748,9 +876,16 @@ async function executeDispatchStudyToFriends(selfGid: number): Promise<{ hostGid
                 'RestaurantGetStudyCandidatesReply',
                 { host_gid: toLong(hostGid), host_type: 1 },
             );
-            const candidates = Array.isArray(reply?.candidates) ? reply.candidates : [];
-            const target = candidates.find((c: any) => toNum(c?.dish_id) > 0 && toNum(c?.total_proficiency) < toNum(c?.proficiency_cap) && toNum(c?.preview?.expected_proficiency) > 0)
-                || candidates.find((c: any) => toNum(c?.dish_id) > 0 && toNum(c?.total_proficiency) < toNum(c?.proficiency_cap));
+            const candidates = (Array.isArray(reply?.candidates) ? [...reply.candidates] : [])
+                .sort((a: any, b: any) => toNum(b?.dish_id) - toNum(a?.dish_id));
+            const canLearn = (c: any) => {
+                if (toNum(c?.dish_id) <= 0) return false;
+                const cap = toNum(c?.proficiency_cap);
+                const total = toNum(c?.total_proficiency);
+                return cap <= 0 || total < cap;
+            };
+            const target = candidates.find((c: any) => canLearn(c) && toNum(c?.preview?.expected_proficiency) > 0)
+                || candidates.find(canLearn);
             if (!target) continue;
             const dishId = toNum(target.dish_id);
             await rpc(
@@ -921,6 +1056,532 @@ async function executeAutoHireStaff(employ: any): Promise<number> {
     return (Array.isArray(reply?.results) ? reply.results : []).filter((r: any) => toNum(r?.code) === 0).length;
 }
 
+const triedTrialCombosByDish = new Map<number, Set<string>>();
+
+async function executeAutoTrialForDish(dishId: number, recipe: any, dishCfg: any): Promise<boolean> {
+    const needCount = Math.max(0, toNum(dishCfg?.ingredient_count));
+    const candidates: number[] = String(dishCfg?.candidate_ingredients || '')
+        .split(';')
+        .map(v => toNum(v))
+        .filter((id: number) => id > 0);
+    if (needCount <= 0 || candidates.length < needCount) return false;
+
+    const preset = Array.isArray(recipe?.trial_progress?.ingredient_ids)
+        ? recipe.trial_progress.ingredient_ids.map(toNum)
+        : [];
+    let triedSet = triedTrialCombosByDish.get(dishId);
+    if (!triedSet) {
+        triedSet = new Set<string>();
+        triedTrialCombosByDish.set(dishId, triedSet);
+    }
+
+    // 最多每轮尝试 2 次试菜组合，避免短时间频繁请求或消耗过多美食金币
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+        const picked: number[] = [];
+        for (let idx = 0; idx < needCount; idx += 1) {
+            const fixed = toNum(preset[idx]);
+            if (fixed > 0 && !picked.includes(fixed)) {
+                picked.push(fixed);
+            } else {
+                const avail = candidates.filter((id: number) => !picked.includes(id));
+                if (avail.length === 0) break;
+                const choice = avail[(triedSet.size + idx + attempt) % avail.length]!;
+                picked.push(choice);
+            }
+        }
+        if (picked.length < needCount) break;
+        const key = picked.join(',');
+        if (triedSet.has(key)) {
+            // 换一个偏移组合
+            const rotated = [...candidates.slice(attempt + 1), ...candidates.slice(0, attempt + 1)];
+            const alt: number[] = [];
+            for (let idx = 0; idx < needCount; idx += 1) {
+                const fixed = toNum(preset[idx]);
+                if (fixed > 0 && !alt.includes(fixed)) alt.push(fixed);
+                else {
+                    const c = rotated.find((id: number) => !alt.includes(id));
+                    if (c) alt.push(c);
+                }
+            }
+            if (alt.length < needCount || triedSet.has(alt.join(','))) break;
+            picked.splice(0, picked.length, ...alt);
+        }
+        triedSet.add(picked.join(','));
+
+        const reply = await rpc(
+            'gamepb.restaurantpb.RestaurantRecipeService',
+            'TrialRecipe',
+            'RestaurantTrialRecipeRequest',
+            'RestaurantTrialRecipeReply',
+            { dish_id: toLong(dishId), ingredient_ids: picked.map(toLong) },
+        );
+        const cfgCheck = loadRestaurantStaticConfigs();
+        const dishName = String(cfgCheck.dishesById.get(dishId)?.name || `菜品#${dishId}`);
+        const ingNames = picked.map((id: number) => String(cfgCheck.ingredientsById.get(id)?.name || `#${id}`)).join(' + ');
+        const matched = reply?.matched === true || reply?.trial_progress?.can_reveal === true;
+        log('餐厅', `自动试菜「${dishName}」选料 [${ingNames}]：${matched ? '匹配成功' : '已记录试菜反馈'}`, {
+            module: 'restaurant', event: 'restaurant_trial_recipe', result: 'ok', dishId, matched,
+        });
+        if (matched) return true;
+    }
+    return false;
+}
+
+async function executeAutoResearchRecipes(recipeOverview: any): Promise<{ startedDishId: number; revealedDishId: number }> {
+    const recipes: any[] = Object.values(recipeOverview?.recipes || {});
+    const staticCfg = loadRestaurantStaticConfigs();
+    const nowMs = Date.now();
+    let revealedDishId = 0;
+    let startedDishId = 0;
+
+    // 1. Reveal finished research or revealable trial recipes first.
+    const toReveal = recipes.find((r: any) => {
+        const state = toNum(r?.recipe_state);
+        const endAtMs = toNum(r?.research_progress?.end_at_ms);
+        return (state === 4 && endAtMs > 0 && endAtMs <= nowMs) || r?.trial_progress?.can_reveal === true;
+    });
+    if (toReveal && toNum(toReveal.dish_id) > 0) {
+        try {
+            const dishId = toNum(toReveal.dish_id);
+            await rpc(
+                'gamepb.restaurantpb.RestaurantRecipeService',
+                'RevealRecipe',
+                'RestaurantRevealRecipeRequest',
+                'RestaurantRevealRecipeReply',
+                { dish_id: toLong(dishId) },
+            );
+            revealedDishId = dishId;
+        } catch {
+            // Ignore reveal failures.
+        }
+    }
+
+    // 2. If nothing is currently researching, try unlocked researchable dishes from highest to lowest until one starts.
+    const stillResearching = recipes.some((r: any) => toNum(r?.recipe_state) === 4 && toNum(r?.dish_id) !== revealedDishId);
+    if (!stillResearching) {
+        const researchable = recipes
+            .filter((r: any) => toNum(r?.recipe_state) === 1 && toNum(r?.dish_id) > 0)
+            .sort((a: any, b: any) => toNum(b?.dish_id) - toNum(a?.dish_id));
+        for (const cand of researchable) {
+            const dishId = toNum(cand.dish_id);
+            const dishCfg = staticCfg.dishesById.get(dishId);
+            try {
+                await rpc(
+                    'gamepb.restaurantpb.RestaurantRecipeService',
+                    'ResearchRecipe',
+                    'RestaurantResearchRecipeRequest',
+                    'RestaurantResearchRecipeReply',
+                    { dish_id: toLong(dishId) },
+                );
+                startedDishId = dishId;
+                break;
+            } catch {
+                // 若需要先通过试菜选料解锁，则自动挑选原料试菜
+                if (dishCfg && toNum(dishCfg.ingredient_count) > 0) {
+                    try {
+                        const matched = await executeAutoTrialForDish(dishId, cand, dishCfg);
+                        if (matched) {
+                            await rpc(
+                                'gamepb.restaurantpb.RestaurantRecipeService',
+                                'RevealRecipe',
+                                'RestaurantRevealRecipeRequest',
+                                'RestaurantRevealRecipeReply',
+                                { dish_id: toLong(dishId) },
+                            ).catch(() => null);
+                            revealedDishId = dishId;
+                            break;
+                        }
+                    } catch {
+                        // Ignore trial failures and continue to next dish.
+                    }
+                }
+            }
+        }
+    }
+    return { startedDishId, revealedDishId };
+}
+
+async function executeAutoReplaceDishes(restaurant: any, recipeOverview: any): Promise<number> {
+    const recipes: any[] = Object.values(recipeOverview?.recipes || {});
+    const masteredIds = recipes
+        .filter((r: any) => toNum(r?.recipe_state) === 2 && toNum(r?.dish_id) > 0)
+        .map((r: any) => toNum(r.dish_id))
+        .sort((a: number, b: number) => b - a);
+    if (masteredIds.length === 0) return 0;
+
+    const mainSlots = (Array.isArray(restaurant?.dish_slots?.main_slot) ? restaurant.dish_slots.main_slot : [])
+        .filter((s: any) => s?.unlocked === true && toNum(s?.slot_id) > 0);
+    const sideSlots = (Array.isArray(restaurant?.dish_slots?.side_slot) ? restaurant.dish_slots.side_slot : [])
+        .filter((s: any) => s?.unlocked === true && toNum(s?.slot_id) > 0);
+    const allSlots = [...mainSlots, ...sideSlots];
+
+    const inferGroupPrefixes = (slots: any[]) => new Set(
+        slots.map((s: any) => toNum(s?.dish_id)).filter((id: number) => id > 0).map((id: number) => Math.floor(id / 1000)),
+    );
+    const mainPrefixes = inferGroupPrefixes(mainSlots);
+    const sidePrefixes = inferGroupPrefixes(sideSlots);
+
+    const usedDishIds = new Set(allSlots.map((s: any) => toNum(s?.dish_id)).filter((id: number) => id > 0));
+    let replaced = 0;
+
+    const trySlotList = async (slots: any[], ownPrefixes: Set<number>, otherPrefixes: Set<number>) => {
+        for (const slot of slots) {
+            const slotId = toNum(slot.slot_id);
+            const curDishId = toNum(slot.dish_id);
+            let betterDishId = 0;
+            if (curDishId > 0) {
+                // Match the same dish category prefix (Math.floor(dishId / 1000)) so main/side slots stay compatible.
+                const groupPrefix = Math.floor(curDishId / 1000);
+                betterDishId = masteredIds.find(id => Math.floor(id / 1000) === groupPrefix && id > curDishId && !usedDishIds.has(id)) || 0;
+            } else if (ownPrefixes.size > 0) {
+                betterDishId = masteredIds.find(id => ownPrefixes.has(Math.floor(id / 1000)) && !usedDishIds.has(id)) || 0;
+            } else {
+                betterDishId = masteredIds.find(id => !otherPrefixes.has(Math.floor(id / 1000)) && !usedDishIds.has(id)) || 0;
+            }
+            if (!betterDishId) continue;
+            try {
+                await rpc(
+                    'gamepb.restaurantpb.RestaurantRecipeService',
+                    'ReplaceDish',
+                    'RestaurantReplaceDishRequest',
+                    'RestaurantReplaceDishReply',
+                    { slot_id: toLong(slotId), dish_id: toLong(betterDishId) },
+                );
+                if (curDishId > 0) usedDishIds.delete(curDishId);
+                usedDishIds.add(betterDishId);
+                ownPrefixes.add(Math.floor(betterDishId / 1000));
+                replaced += 1;
+            } catch {
+                // Ignore slot replacement errors.
+            }
+        }
+    };
+
+    await trySlotList(mainSlots, mainPrefixes, sidePrefixes);
+    await trySlotList(sideSlots, sidePrefixes, mainPrefixes);
+    return replaced;
+}
+
+let cachedRestaurantStaticConfigs: {
+    loaded: boolean;
+    furnitures: any[];
+    items: Map<number, any>;
+    zones: any[];
+    dishesById: Map<number, any>;
+    ingredientsById: Map<number, any>;
+} | null = null;
+
+function loadRestaurantStaticConfigs() {
+    if (cachedRestaurantStaticConfigs) return cachedRestaurantStaticConfigs;
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const candidates = [
+        path.join(__dirname, '..', 'gameConfig', 'restaurant'),
+        path.join(__dirname, '..', '..', 'src', 'gameConfig', 'restaurant'),
+    ];
+    const dir = candidates.find(d => fs.existsSync(d)) || candidates[0];
+    const readJson = (name: string) => {
+        const p = path.join(dir, name);
+        if (!fs.existsSync(p)) return [];
+        try {
+            const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+            return Array.isArray(parsed) ? parsed : Object.values(parsed || {});
+        } catch {
+            return [];
+        }
+    };
+    const furnitures = readJson('RSTRestaurantFurnitureConfig.json');
+    const itemList = readJson('RSTItemInfoConfig.json');
+    const zones = readJson('RSTRestaurantZoneConfig.json');
+    const dishList = readJson('RSTRestaurantDishConfig.json');
+    const ingList = readJson('RSTRestaurantIngredientConfig.json');
+    const items = new Map<number, any>();
+    for (const it of itemList) {
+        const id = toNum(it?.id);
+        if (id > 0) items.set(id, it);
+    }
+    const dishesById = new Map<number, any>();
+    for (const d of dishList) {
+        const id = toNum(d?.dish_id);
+        if (id > 0) dishesById.set(id, d);
+    }
+    const ingredientsById = new Map<number, any>();
+    for (const ing of ingList) {
+        const id = toNum(ing?.ingredient_id);
+        if (id > 0) ingredientsById.set(id, ing);
+    }
+    cachedRestaurantStaticConfigs = {
+        loaded: furnitures.length > 0 && items.size > 0,
+        furnitures,
+        items,
+        zones,
+        dishesById,
+        ingredientsById,
+    };
+    return cachedRestaurantStaticConfigs;
+}
+
+async function executeAutoBuyAndPlaceFurniture(restaurant: any): Promise<number> {
+    const cfg = loadRestaurantStaticConfigs();
+    if (!cfg.loaded) return 0;
+
+    const restLevel = Math.max(1, toNum(restaurant?.profile?.level) || 1);
+    const [layoutReply, limitsReply] = await Promise.all([
+        rpc('gamepb.restaurantpb.RestaurantBuildService', 'GetLayout', 'RestaurantGetLayoutRequest', 'RestaurantGetLayoutReply', {}).catch(() => null),
+        rpc('gamepb.restaurantpb.RestaurantBuildService', 'GetFurnitureLimits', 'RestaurantGetFurnitureLimitsRequest', 'RestaurantGetFurnitureLimitsReply', {
+            type: 0,
+            start_level: toLong(1),
+            end_level: toLong(restLevel),
+        }).catch(() => null),
+    ]);
+    const layout = layoutReply?.layout || restaurant?.layout;
+    const layoutId = toNum(layout?.layout_id) || 1;
+    const placedFurnitures: any[] = Array.isArray(layout?.furnitures) ? layout.furnitures : [];
+    const expansionX = Math.max(6, toNum(layoutReply?.expansion?.x ?? restaurant?.expansion?.x) || 8);
+    const expansionY = Math.max(6, toNum(layoutReply?.expansion?.y ?? restaurant?.expansion?.y) || 8);
+
+    const furnitureMetaById = new Map<number, any>();
+    for (const f of cfg.furnitures) {
+        const id = toNum(f?.id);
+        if (id > 0) furnitureMetaById.set(id, f);
+    }
+
+    const FURNITURE_TYPE_CODE_BY_NAME: Record<string, number> = {
+        '桌椅': 1,
+        '灶台': 2,
+        '出餐台': 3,
+        '地板': 4,
+        '墙纸': 5,
+        '门': 6,
+        '学艺台': 7,
+        '地毯': 8,
+        '摆件': 9,
+        '墙饰': 10,
+        '招牌': 11,
+    };
+    const resolveFurnitureTypeCode = (meta: any, itemId: number): number => {
+        const raw = meta?.furniture_type;
+        if (typeof raw === 'number' && raw > 0) return raw;
+        if (typeof raw === 'string' && FURNITURE_TYPE_CODE_BY_NAME[raw]) return FURNITURE_TYPE_CODE_BY_NAME[raw];
+        if (itemId >= 18000000) return Math.floor((itemId % 1000000) / 10000);
+        return 0;
+    };
+    const DIRECTION_BY_NAME: Record<string, number> = {
+        '右下': 1,
+        '左下': 2,
+        '左上': 3,
+        '右上': 4,
+    };
+
+    // 统计当前已摆放的各类型家具数量
+    const placedCountByType = new Map<number, number>();
+    const occupied = new Set<string>();
+    for (const pf of placedFurnitures) {
+        const itemId = toNum(pf?.item_id);
+        const meta = furnitureMetaById.get(itemId);
+        const fType = resolveFurnitureTypeCode(meta, itemId);
+        if (fType > 0) placedCountByType.set(fType, (placedCountByType.get(fType) || 0) + 1);
+        const px = toNum(pf?.placement?.position_x);
+        const py = toNum(pf?.placement?.position_y);
+        const pz = toNum(pf?.placement?.zone_id);
+        occupied.add(`${pz}:${px}:${py}`);
+    }
+
+    // 取当前等级对应的各类型家具上限
+    const maxCountByType = new Map<number, number>();
+    const limitEntries = Array.isArray(limitsReply?.limits) ? limitsReply.limits : [];
+    for (const entry of limitEntries) {
+        if (toNum(entry?.level) > restLevel) continue;
+        for (const lim of Array.isArray(entry?.limit) ? entry.limit : []) {
+            const fType = toNum(lim?.type);
+            const cnt = toNum(lim?.count);
+            if (fType > 0 && cnt > (maxCountByType.get(fType) || 0)) {
+                maxCountByType.set(fType, cnt);
+            }
+        }
+    }
+
+    let placedTotal = 0;
+    for (const [fType, maxCount] of maxCountByType.entries()) {
+        let curCount = placedCountByType.get(fType) || 0;
+        if (curCount >= maxCount) continue;
+
+        // 筛选当前等级可用、可拖放摆件的候选家具（优先选评分/ID 较高的）
+        const candidates = cfg.furnitures
+            .filter((f: any) => {
+                if (resolveFurnitureTypeCode(f, toNum(f?.id)) !== fType) return false;
+                if (f?.canDrag === false) return false;
+                const item = cfg.items.get(toNum(f?.id));
+                if (!item) return false;
+                const unlockLv = toNum(item?.level ?? item?.unlock_level ?? item?.level_need);
+                if (unlockLv > restLevel) return false;
+                return true;
+            })
+            .sort((a: any, b: any) => toNum(b?.score) - toNum(a?.score) || toNum(b?.id) - toNum(a?.id));
+        if (candidates.length === 0) continue;
+
+        const targetZones = cfg.zones.filter((z: any) => {
+            const allowed = z?.allowed_furniture_types;
+            if (Array.isArray(allowed)) return allowed.map(toNum).includes(fType);
+            if (typeof allowed === 'string') return allowed.split(/[;,]/).map(toNum).includes(fType);
+            return true;
+        });
+        const zoneId = toNum(targetZones[0]?.id) || 102;
+        const candidateItem = candidates[0];
+        const itemId = toNum(candidateItem.id);
+        const rawDir = candidateItem.default_direction;
+        const dir = typeof rawDir === 'number' ? rawDir : (DIRECTION_BY_NAME[String(rawDir || '')] || 1);
+
+        while (curCount < maxCount) {
+            let placedOne = false;
+            for (let x = 0; x < expansionX && !placedOne; x += 1) {
+                for (let y = 0; y < expansionY && !placedOne; y += 1) {
+                    const key = `${zoneId}:${x}:${y}`;
+                    if (occupied.has(key)) continue;
+                    const change = {
+                        added: [{
+                            instance_id: toLong(0),
+                            item_id: toLong(itemId),
+                            placement: { zone_id: toLong(zoneId), position_x: toLong(x), position_y: toLong(y), direction: dir },
+                        }],
+                    };
+                    try {
+                        const preview = await rpc(
+                            'gamepb.restaurantpb.RestaurantBuildService',
+                            'PreviewSaveLayout',
+                            'RestaurantPreviewSaveLayoutRequest',
+                            'RestaurantPreviewSaveLayoutReply',
+                            { layout_id: toLong(layoutId), change },
+                        );
+                        // 拒绝任何需要消耗钻石(1002/2)的自动摆放
+                        const hasDiamondCost = (Array.isArray(preview?.costs) ? preview.costs : []).some((c: any) => {
+                            const cid = toNum(c?.id);
+                            return (cid === 1002 || cid === 2) && toNum(c?.count) > 0;
+                        });
+                        if (hasDiamondCost) break;
+                        await rpc(
+                            'gamepb.restaurantpb.RestaurantBuildService',
+                            'SaveLayout',
+                            'RestaurantSaveLayoutRequest',
+                            'RestaurantSaveLayoutReply',
+                            { layout_id: toLong(layoutId), change, name: String(layout?.name || '') },
+                        );
+                        occupied.add(key);
+                        curCount += 1;
+                        placedTotal += 1;
+                        placedOne = true;
+                        const itemName = String(cfg.items.get(itemId)?.name || `家具#${itemId}`);
+                        log('餐厅', `自动购买并摆放家具「${itemName}」(#${itemId})`, {
+                            module: 'restaurant', event: 'restaurant_auto_furniture', result: 'ok', itemId, zoneId, x, y,
+                        });
+                    } catch {
+                        // Try next coordinate if blocked/overlapping.
+                    }
+                }
+            }
+            if (!placedOne) break;
+        }
+    }
+    return placedTotal;
+}
+
+async function executeAutoTaskLine(restaurant: any, employ: any, selfGid: number): Promise<number> {
+    if (!types.TaskInfoRequest || !types.TaskInfoReply) return 0;
+    const taskReq = types.TaskInfoRequest.encode(types.TaskInfoRequest.create({ global_scene_id: 3 })).finish();
+    const { body: replyBody } = await network.sendMsgAsync('gamepb.taskpb.TaskService', 'TaskInfo', taskReq);
+    const reply = types.TaskInfoReply.decode(bodyOrEmpty(replyBody));
+    const info = reply?.task_info;
+    if (!info) return 0;
+
+    const pendingTasks = [
+        ...(Array.isArray(info.growth_tasks) ? info.growth_tasks : []),
+        ...(Array.isArray(info.daily_tasks) ? info.daily_tasks : []),
+        ...(Array.isArray(info.tasks) ? info.tasks : []),
+    ].filter((t: any) =>
+        t?.is_unlocked === true && !t?.is_claimed && toNum(t?.progress) < toNum(t?.total_progress) && toNum(t?.total_progress) > 0,
+    );
+    if (pendingTasks.length === 0) return 0;
+
+    let executed = 0;
+    const handledConds = new Set<number>();
+    for (const task of pendingTasks) {
+        const condType = toNum(task?.cond_type);
+        if (condType <= 0 || handledConds.has(condType)) continue;
+        handledConds.add(condType);
+        try {
+            if (condType === 2001) {
+                const placed = await executeAutoBuyAndPlaceFurniture(restaurant);
+                if (placed > 0) executed += 1;
+            } else if (condType === 2002 || condType === 2003) {
+                const settled = await executeProcessOrders(restaurant);
+                const placed = await executeAutoPlaceOrders(restaurant);
+                const restocked = await executeRestockAll(restaurant);
+                if (settled + placed + restocked > 0) {
+                    executed += 1;
+                    log('餐厅', `任务线驱动：处理订单/补菜（结算 ${settled}，下单 ${placed}，补菜 ${restocked}）`, {
+                        module: 'restaurant', event: 'restaurant_auto_task_line', result: 'ok', condType,
+                    });
+                }
+            } else if (condType === 2004 || condType === 2005) {
+                const overview = await rpc('gamepb.restaurantpb.RestaurantRecipeService', 'GetAllRecipeProgress', 'RestaurantGetAllRecipeProgressRequest', 'RestaurantRecipeProgressOverview', {}).catch(() => null);
+                if (overview) {
+                    const res = await executeAutoResearchRecipes(overview);
+                    if (res.revealedDishId > 0 || res.startedDishId > 0) {
+                        executed += 1;
+                        log('餐厅', `任务线驱动：研发菜谱（揭晓 #${res.revealedDishId}，新开研发 #${res.startedDishId}）`, {
+                            module: 'restaurant', event: 'restaurant_auto_task_line', result: 'ok', condType,
+                        });
+                    }
+                }
+            } else if (condType === 2009 && employ) {
+                const hired = await executeAutoHireStaff(employ);
+                if (hired > 0) {
+                    executed += 1;
+                    log('餐厅', `任务线驱动：自动雇佣员工 ${hired} 位`, {
+                        module: 'restaurant', event: 'restaurant_auto_task_line', result: 'ok', condType, count: hired,
+                    });
+                }
+            } else if (condType === 2010 || condType === 2011) {
+                const selfCleaned = await executeCleanTrash(restaurant, selfGid);
+                if (selfCleaned > 0) executed += 1;
+                const gids: number[] = (getKnownFriendGids() || []).map(toNum).filter((g: number) => g > 0 && g !== selfGid);
+                for (const hostGid of gids.slice(0, 2)) {
+                    const view = await rpc('gamepb.restaurantpb.RestaurantService', 'GetRestaurantVisitorView', 'RestaurantGetRestaurantVisitorViewRequest', 'RestaurantGetRestaurantVisitorViewReply', {
+                        host_gid: toLong(hostGid), host_type: 1,
+                    }).catch(() => null);
+                    if (view?.restaurant) {
+                        await executeCleanTrash(view.restaurant, hostGid);
+                        executed += 1;
+                    }
+                }
+                if (executed > 0) {
+                    log('餐厅', `任务线驱动：完成清理垃圾/拜访好友任务`, {
+                        module: 'restaurant', event: 'restaurant_auto_task_line', result: 'ok', condType,
+                    });
+                }
+            } else if (condType === 2012) {
+                const dispatched = await executeDispatchStudyToFriends(selfGid);
+                if (dispatched) {
+                    executed += 1;
+                    log('餐厅', `任务线驱动：派遣前往好友 ${dispatched.hostGid} 偷师菜品 #${dispatched.dishId}`, {
+                        module: 'restaurant', event: 'restaurant_auto_task_line', result: 'ok', condType, ...dispatched,
+                    });
+                }
+            }
+        } catch {
+            // Ignore single task condition failure so others still run.
+        }
+    }
+    if (executed > 0) {
+        await executeClaimRestaurantTasks().catch(() => 0);
+    }
+    return executed;
+}
+
+function bodyOrEmpty(body: any) {
+    return body || Buffer.alloc(0);
+}
+
 async function operate(action: string, input: any = {}): Promise<any> {
     if (!isUnlocked()) {
         throw new Error('餐厅尚未解锁，请先在游戏中开启餐厅');
@@ -947,22 +1608,20 @@ async function operate(action: string, input: any = {}): Promise<any> {
             }
             case 'claimWage': {
                 const count = employ ? await executeClaimWage(employ) : 0;
-                if (count > 0) log('餐厅', `手动领取打工工资（${count} 条记录）`, { module: 'restaurant', event: 'restaurant_claim_wage', result: 'ok', count });
+                if (count > 0) log('餐厅', `手动领取打工工资（${count} 条记录，标准领取）`, { module: 'restaurant', event: 'restaurant_claim_wage', result: 'ok', count, claimMode: 'standard' });
                 return { ok: true, count, message: count > 0 ? `已领取 ${count} 条工资记录` : '暂无可领取工资' };
             }
             case 'dailyShare': {
                 const claimed = await executeDailyShare();
-                if (claimed) log('餐厅', '餐厅每日分享奖励已领取', { module: 'restaurant', event: 'restaurant_daily_share', result: 'ok' });
+                if (claimed) log('餐厅', '领取餐厅每日分享奖励（标准领取）', { module: 'restaurant', event: 'restaurant_daily_share', result: 'ok', claimMode: 'standard' });
                 return { ok: true, claimed, message: claimed ? '餐厅每日分享奖励已领取' : '今日已领取或暂不可分享' };
             }
             case 'claimGrowthFund': {
                 const res = await executeClaimGrowthFund();
-                if (res.claimedCount > 0) log('餐厅', `领取「${res.title}」奖励 ${res.claimedCount} 档`, { module: 'restaurant', event: 'restaurant_growth_fund', result: 'ok', count: res.claimedCount });
-                return { ok: true, ...res, message: res.claimedCount > 0 ? `已领取 ${res.title} ${res.claimedCount} 档奖励` : '暂无可领取的爆单计划奖励' };
+                return { ok: true, ...res, message: res.claimedCount > 0 ? `已领取 ${res.title} ${res.claimedCount} 项奖励` : '暂无可领取的爆单计划奖励' };
             }
             case 'claimTasks': {
                 const count = await executeClaimRestaurantTasks();
-                if (count > 0) log('餐厅', `领取餐厅任务奖励 ${count} 项`, { module: 'restaurant', event: 'restaurant_task', result: 'ok', count });
                 return { ok: true, count, message: count > 0 ? `已领取餐厅任务奖励 ${count} 项` : '暂无可领取的餐厅任务' };
             }
             case 'evictLearner': {
@@ -1386,6 +2045,81 @@ async function operate(action: string, input: any = {}): Promise<any> {
                 log('餐厅', `支付偷师学费 #${dispatchId}`, { module: 'restaurant', event: 'restaurant_pay_tuition', result: 'ok', dispatchId });
                 return { ok: true, reply, message: '已支付偷师学费' };
             }
+            case 'getFriendRestaurant': {
+                const hostGid = toNum(input?.hostGid);
+                if (hostGid <= 0) throw new Error('缺少有效的 hostGid');
+                const [viewReply, candidatesReply] = await Promise.all([
+                    rpc(
+                        'gamepb.restaurantpb.RestaurantService',
+                        'GetRestaurantVisitorView',
+                        'RestaurantGetRestaurantVisitorViewRequest',
+                        'RestaurantGetRestaurantVisitorViewReply',
+                        { host_gid: toLong(hostGid), host_type: 1 },
+                    ),
+                    rpc(
+                        'gamepb.restaurantpb.RestaurantStudyService',
+                        'GetStudyCandidates',
+                        'RestaurantGetStudyCandidatesRequest',
+                        'RestaurantGetStudyCandidatesReply',
+                        { host_gid: toLong(hostGid), host_type: 1 },
+                    ).catch(() => null),
+                ]);
+                const friendRest = viewReply?.restaurant;
+                if (!friendRest) throw new Error('未能获取到好友餐厅信息');
+                const mapSlot = (s: any, slotGroup: string) => ({
+                    slotId: toNum(s?.slot_id),
+                    slotGroup,
+                    slotType: toNum(s?.slot_type),
+                    unlocked: Boolean(s?.unlocked),
+                    dishId: toNum(s?.dish_id),
+                    remaining: toNum(s?.remaining),
+                    capacity: toNum(s?.capacity),
+                });
+                return {
+                    ok: true,
+                    hostGid,
+                    profile: {
+                        name: String(friendRest?.profile?.name || ''),
+                        level: toNum(friendRest?.profile?.level),
+                        exp: toNum(friendRest?.profile?.exp),
+                        characterId: toNum(friendRest?.profile?.character_id),
+                    },
+                    status: toNum(friendRest?.status),
+                    slots: [
+                        ...(Array.isArray(friendRest?.dish_slots?.main_slot) ? friendRest.dish_slots.main_slot.map((s: any) => mapSlot(s, 'main')) : []),
+                        ...(Array.isArray(friendRest?.dish_slots?.side_slot) ? friendRest.dish_slots.side_slot.map((s: any) => mapSlot(s, 'side')) : []),
+                    ],
+                    trashes: (Array.isArray(friendRest?.social?.trashes) ? friendRest.social.trashes : []).map((t: any) => ({
+                        trashId: toNum(t?.trash_id),
+                        placerGid: toNum(t?.placer_gid),
+                        itemId: toNum(t?.item?.id),
+                        count: toNum(t?.item?.count),
+                    })),
+                    socialItems: (Array.isArray(friendRest?.social?.social_items) ? friendRest.social.social_items : []).map((s: any) => ({
+                        id: toNum(s?.id),
+                        itemId: toNum(s?.item_id),
+                        count: toNum(s?.count),
+                        placerGid: toNum(s?.placer_gid),
+                        expireAt: toNum(s?.expire_at),
+                    })),
+                    learners: (Array.isArray(friendRest?.learners) ? friendRest.learners : []).map((l: any) => ({
+                        learnerGid: toNum(l?.learner_gid),
+                        dispatchId: toNum(l?.dispatch_id),
+                        dishId: toNum(l?.dish_id),
+                        startAt: toNum(l?.start_at),
+                        protectionEndAt: toNum(l?.protection_end_at),
+                    })),
+                    studyCandidates: (Array.isArray(candidatesReply?.candidates) ? [...candidatesReply.candidates] : [])
+                        .sort((a: any, b: any) => toNum(b?.dish_id) - toNum(a?.dish_id))
+                        .map((c: any) => ({
+                            dishId: toNum(c?.dish_id),
+                            totalProficiency: toNum(c?.total_proficiency),
+                            proficiencyCap: toNum(c?.proficiency_cap),
+                            expectedProficiency: toNum(c?.preview?.expected_proficiency),
+                            planStudySec: toNum(c?.preview?.plan_study_sec),
+                        })),
+                };
+            }
             default:
                 throw new Error(`未知的餐厅操作: ${action}`);
         }
@@ -1495,23 +2229,91 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                 }
             }
 
+            if (auto.restaurant_auto_research === true || auto.restaurant_auto_replace_dish === true) {
+                let recipeOverview = await rpc(
+                    'gamepb.restaurantpb.RestaurantRecipeService',
+                    'GetAllRecipeProgress',
+                    'RestaurantGetAllRecipeProgressRequest',
+                    'RestaurantRecipeProgressOverview',
+                    {},
+                ).catch(() => null);
+                if (recipeOverview && toNum(recipeOverview.cuisine_id) === 0 && auto.restaurant_auto_research === true) {
+                    try {
+                        await rpc(
+                            'gamepb.restaurantpb.RestaurantRecipeService',
+                            'SelectCuisine',
+                            'RestaurantSelectCuisineRequest',
+                            'RestaurantSelectCuisineReply',
+                            { cuisine_id: toLong(1) },
+                        );
+                        log('餐厅', '自动选择初始菜系 #1', { module: 'restaurant', event: 'restaurant_select_cuisine', result: 'ok', cuisineId: 1 });
+                        recipeOverview = (await rpc(
+                            'gamepb.restaurantpb.RestaurantRecipeService',
+                            'GetAllRecipeProgress',
+                            'RestaurantGetAllRecipeProgressRequest',
+                            'RestaurantRecipeProgressOverview',
+                            {},
+                        ).catch(() => null)) || recipeOverview;
+                    } catch {
+                        // Ignore cuisine selection errors.
+                    }
+                }
+                if (recipeOverview) {
+                    if (auto.restaurant_auto_research === true) {
+                        const res = await executeAutoResearchRecipes(recipeOverview);
+                        if (res.revealedDishId > 0) {
+                            log('餐厅', `自动揭晓新菜谱 #${res.revealedDishId}`, { module: 'restaurant', event: 'restaurant_reveal_recipe', result: 'ok', dishId: res.revealedDishId });
+                            recipeOverview = (await rpc(
+                                'gamepb.restaurantpb.RestaurantRecipeService',
+                                'GetAllRecipeProgress',
+                                'RestaurantGetAllRecipeProgressRequest',
+                                'RestaurantRecipeProgressOverview',
+                                {},
+                            ).catch(() => null)) || recipeOverview;
+                        }
+                        if (res.startedDishId > 0) {
+                            log('餐厅', `自动开始研发新菜谱 #${res.startedDishId}`, { module: 'restaurant', event: 'restaurant_research', result: 'ok', dishId: res.startedDishId });
+                        }
+                    }
+                    if (auto.restaurant_auto_replace_dish === true) {
+                        const replaced = await executeAutoReplaceDishes(restaurant, recipeOverview);
+                        if (replaced > 0) {
+                            log('餐厅', `自动上架/替换更高菜品 ${replaced} 个菜槽`, { module: 'restaurant', event: 'restaurant_replace_dish', result: 'ok', count: replaced });
+                        }
+                    }
+                }
+            }
+
             if (auto.restaurant_share === true) {
                 try {
                     const claimed = await executeDailyShare();
                     if (claimed) {
-                        log('餐厅', '每日餐厅分享奖励已领取', { module: 'restaurant', event: 'restaurant_daily_share', result: 'ok' });
+                        log('餐厅', '每日餐厅分享奖励已领取（标准领取）', { module: 'restaurant', event: 'restaurant_daily_share', result: 'ok', claimMode: 'standard' });
                     }
                 } catch {
                     // Ignore unavailable daily share.
                 }
             }
 
+            if (auto.restaurant_auto_furniture === true) {
+                try {
+                    await executeAutoBuyAndPlaceFurniture(restaurant);
+                } catch {
+                    // Ignore furniture placement errors.
+                }
+            }
+
+            if (auto.restaurant_auto_task_line === true) {
+                try {
+                    await executeAutoTaskLine(restaurant, employ, toNum(userState.gid));
+                } catch {
+                    // Ignore task line execution errors.
+                }
+            }
+
             if (auto.restaurant_task === true) {
                 try {
-                    const count = await executeClaimRestaurantTasks();
-                    if (count > 0) {
-                        log('餐厅', `自动领取餐厅任务奖励 ${count} 项`, { module: 'restaurant', event: 'restaurant_task', result: 'ok', count });
-                    }
+                    await executeClaimRestaurantTasks();
                 } catch {
                     // Ignore task errors.
                 }
@@ -1519,10 +2321,7 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
 
             if (auto.restaurant_growth_fund === true) {
                 try {
-                    const res = await executeClaimGrowthFund();
-                    if (res.claimedCount > 0) {
-                        log('餐厅', `自动领取「${res.title}」奖励 ${res.claimedCount} 档`, { module: 'restaurant', event: 'restaurant_growth_fund', result: 'ok', count: res.claimedCount });
-                    }
+                    await executeClaimGrowthFund();
                 } catch {
                     // Ignore growth fund errors.
                 }
@@ -1558,6 +2357,21 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                     if (recalled > 0) {
                         remainingStudyRecords = Math.max(0, remainingStudyRecords - recalled);
                         log('餐厅', `自动召回已完成偷师 ${recalled} 项`, { module: 'restaurant', event: 'restaurant_study_recall', result: 'ok', count: recalled });
+                        if (auto.restaurant_auto_replace_dish === true) {
+                            const updatedOverview = await rpc(
+                                'gamepb.restaurantpb.RestaurantRecipeService',
+                                'GetAllRecipeProgress',
+                                'RestaurantGetAllRecipeProgressRequest',
+                                'RestaurantRecipeProgressOverview',
+                                {},
+                            ).catch(() => null);
+                            if (updatedOverview) {
+                                const replaced = await executeAutoReplaceDishes(restaurant, updatedOverview);
+                                if (replaced > 0) {
+                                    log('餐厅', `偷师召回后自动上架/替换菜品 ${replaced} 个菜槽`, { module: 'restaurant', event: 'restaurant_replace_dish', result: 'ok', count: replaced });
+                                }
+                            }
+                        }
                     }
                 } catch {
                     // Ignore recall errors.

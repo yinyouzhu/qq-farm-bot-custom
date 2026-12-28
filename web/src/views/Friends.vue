@@ -11,6 +11,7 @@ import FriendsPageHeader from '@/components/friends/FriendsPageHeader.vue'
 import FriendsSyncSettings from '@/components/friends/FriendsSyncSettings.vue'
 import FriendsTabs from '@/components/friends/FriendsTabs.vue'
 import RanchFriendsPanel from '@/components/ranch/RanchFriendsPanel.vue'
+import RestaurantFriendsPanel from '@/components/RestaurantFriendsPanel.vue'
 import RanchSceneHost from '@/components/ranch/RanchSceneHost.vue'
 import { useAccountStore } from '@/stores/account'
 import { useFriendStore } from '@/stores/friend'
@@ -1103,11 +1104,13 @@ async function handleBatchAddKnownFriendGids() {
       </template>
     </template>
 
-    <RanchSceneHost v-else view="friends" title="好友牧场" icon="i-carbon-user-multiple">
+    <RanchSceneHost v-else-if="scene === 'ranch'" view="friends" title="好友牧场" icon="i-carbon-user-multiple">
       <template #default="{ state, onRequest, onDirect }">
         <RanchFriendsPanel :state="state" @request="onRequest" @direct="onDirect" />
       </template>
     </RanchSceneHost>
+
+    <RestaurantFriendsPanel v-else />
 
     <ConfirmModal
       :show="showConfirm"

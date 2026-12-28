@@ -260,6 +260,8 @@ function summaryTags(key: ModuleKey) {
       'restaurant_share', 'restaurant_task', 'restaurant_growth_fund',
       'restaurant_friend_enabled', 'restaurant_study_recall', 'restaurant_study_dispatch',
       'restaurant_pay_tuition', 'restaurant_evict_learners',
+      'restaurant_auto_research', 'restaurant_auto_replace_dish',
+      'restaurant_auto_task_line', 'restaurant_auto_furniture',
     ]
     const activeCount = restKeys.filter(k => automation.value.automation[k] === true).length
     const secs = Math.max(5, Math.min(7200, Math.trunc(Number(automation.value.automation.restaurant_check_seconds) || 300)))
@@ -1172,6 +1174,26 @@ watch(() => props.currentAccountId, loadQixiFriends)
                     v-model="automation.automation.restaurant_trust_check"
                     :disabled="saving || automation.automation.restaurant_enabled !== true"
                     label="自动处理信任检查"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_auto_research"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动研发新菜"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_auto_replace_dish"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动替换老菜（换更高菜品）"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_auto_task_line"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="按当前任务线自动执行"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_auto_furniture"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="升级后自动购买并摆放家具"
                   />
                 </div>
               </section>

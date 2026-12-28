@@ -85,6 +85,21 @@ test('restaurantpb proto types load and round-trip scene ext data', async () => 
     assert.equal(socialExt.restaurant.social.social_items.length, 1);
     assert.equal(Number(socialExt.restaurant.social.social_items[0].instance_id), 3001);
     assert.equal(socialExt.restaurant.social.can_clean_trash, true);
+
+    const recipeOverviewBytes = types.RestaurantRecipeProgressOverview.encode(types.RestaurantRecipeProgressOverview.create({
+        cuisine_id: 2,
+        recipes: {
+            1903007: { dish_id: 1903007, recipe_state: 1, proficiency: 0 },
+            1903004: { dish_id: 1903004, recipe_state: 2, proficiency: 3 },
+        },
+        settings: { restock_threshold_permyriad: 5000, low_stock_threshold_permyriad: 2000 },
+    })).finish();
+    const decodedRecipeOverview = types.RestaurantRecipeProgressOverview.decode(recipeOverviewBytes);
+    assert.equal(Number(decodedRecipeOverview.cuisine_id), 2);
+    const decodedRecipes = Object.values(decodedRecipeOverview.recipes || {});
+    assert.equal(decodedRecipes.length, 2);
+    assert.equal(Number(decodedRecipes.find(r => Number(r.dish_id) === 1903007).recipe_state), 1);
+    assert.equal(Number(decodedRecipes.find(r => Number(r.dish_id) === 1903004).recipe_state), 2);
 });
 
 test('restaurant automation defaults and setting normalization', () => {
@@ -96,6 +111,8 @@ test('restaurant automation defaults and setting normalization', () => {
     assert.equal(isRestaurantActionActive({ ...RESTAURANT_AUTOMATION_DEFAULTS, restaurant_enabled: true }, 'restaurant_pay_tuition'), true);
     assert.equal(normalizeRestaurantSetting('restaurant_auto_hire', true), true);
     assert.equal(normalizeRestaurantSetting('restaurant_trust_check', true), true);
+    assert.equal(normalizeRestaurantSetting('restaurant_auto_research', true), true);
+    assert.equal(normalizeRestaurantSetting('restaurant_auto_replace_dish', true), true);
     assert.equal(normalizeRestaurantSetting('restaurant_check_seconds', 0), 5);
     assert.equal(normalizeRestaurantSetting('restaurant_check_seconds', 99999), 7200);
     assert.equal(normalizeRestaurantSetting('restaurant_restock', 'yes'), false);

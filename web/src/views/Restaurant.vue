@@ -131,6 +131,10 @@ interface RestaurantSnapshot {
     count: number
   } | null
   decorLevels?: Array<{ level: number, requiredScore: number }>
+  recipeOverview?: {
+    cuisineId: number
+    recipes: Array<{ dishId: number, recipeState: number, proficiency: number, canReveal: boolean, endAtMs: number }>
+  } | null
 }
 
 const accountStore = useAccountStore()
@@ -139,11 +143,43 @@ const { currentAccountId } = storeToRefs(accountStore)
 const { logs: statusLogs } = storeToRefs(statusStore)
 
 const logsLoading = ref(false)
+const logCategory = ref<'all' | 'reward' | 'order' | 'study' | 'friend' | 'error'>('all')
+const logKeyword = ref('')
+const logFilterOptions = [
+  { id: 'all', label: '全部' },
+  { id: 'reward', label: '奖励领取' },
+  { id: 'order', label: '经营菜品' },
+  { id: 'study', label: '员工偷师' },
+  { id: 'friend', label: '好友互动' },
+  { id: 'error', label: '失败告警' },
+] as const
+
 const restaurantLogs = computed(() => {
   return (statusLogs.value || [])
     .map((log: any) => normalizeRuntimeLog(log))
     .filter((log: any) => log.module === 'restaurant' || String(log.event || '').startsWith('restaurant_'))
-    .slice(-80)
+    .slice(-120)
+})
+
+const filteredRestaurantLogs = computed(() => {
+  const kw = logKeyword.value.trim().toLowerCase()
+  return restaurantLogs.value.filter((entry: any) => {
+    const evt = String(entry.meta?.event || '')
+    const msg = String(entry.msg || '')
+    if (logCategory.value === 'error' && entry.meta?.result !== 'error')
+      return false
+    if (logCategory.value === 'reward' && !['restaurant_task', 'restaurant_growth_fund', 'restaurant_daily_share', 'restaurant_claim_wage', 'restaurant_claim_employment_reward'].includes(evt) && !msg.includes('领取'))
+      return false
+    if (logCategory.value === 'order' && !['restaurant_process_orders', 'restaurant_place_orders', 'restaurant_restock', 'restaurant_research', 'restaurant_reveal_recipe', 'restaurant_replace_dish'].includes(evt))
+      return false
+    if (logCategory.value === 'study' && !['restaurant_study_dispatch', 'restaurant_study_recall', 'restaurant_pay_tuition', 'restaurant_evict_learner', 'restaurant_hire_staff', 'restaurant_trust_check_decide', 'restaurant_trust_check_start'].includes(evt))
+      return false
+    if (logCategory.value === 'friend' && !evt.startsWith('restaurant_friend_') && evt !== 'restaurant_expose_learner')
+      return false
+    if (kw && !msg.toLowerCase().includes(kw) && !evt.toLowerCase().includes(kw))
+      return false
+    return true
+  })
 })
 
 async function refreshLogs() {
@@ -428,25 +464,44 @@ onMounted(() => {
                 <h3 class="flex items-center gap-2 text-lg font-medium">
                   <div class="i-carbon-document" />
                   <span>餐厅日志</span>
-                  <span class="text-xs text-gray-400 font-normal">{{ restaurantLogs.length }} 条</span>
+                  <span class="text-xs text-gray-400 font-normal">{{ filteredRestaurantLogs.length }} / {{ restaurantLogs.length }} 条</span>
                 </h3>
-                <BaseButton variant="secondary" size="sm" :loading="logsLoading" :disabled="logsLoading" @click="refreshLogs">
-                  <div class="i-carbon-renew mr-1" />
-                  刷新
-                </BaseButton>
+                <div class="flex flex-wrap items-center gap-2">
+                  <BaseInput
+                    v-model="logKeyword"
+                    placeholder="筛选日志关键词"
+                    class="w-36 sm:w-44"
+                  />
+                  <BaseButton variant="secondary" size="sm" :loading="logsLoading" :disabled="logsLoading" @click="refreshLogs">
+                    <div class="i-carbon-renew mr-1" />
+                    刷新
+                  </BaseButton>
+                </div>
+              </div>
+              <div class="mb-2.5 flex flex-wrap items-center gap-1.5">
+                <button
+                  v-for="opt in logFilterOptions"
+                  :key="opt.id"
+                  type="button"
+                  class="rounded-full px-2.5 py-1 text-xs transition"
+                  :class="logCategory === opt.id ? 'bg-primary-500 text-white font-medium' : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700/70 dark:text-gray-300 dark:hover:bg-gray-700'"
+                  @click="logCategory = opt.id"
+                >
+                  {{ opt.label }}
+                </button>
               </div>
               <div class="ui-subtle-panel relative max-h-[360px] min-h-[180px] overflow-x-hidden overflow-y-auto rounded-lg p-1.5 text-sm sm:p-2">
-                <div v-if="!restaurantLogs.length" class="py-8 text-center">
+                <div v-if="!filteredRestaurantLogs.length" class="py-8 text-center">
                   <div class="i-carbon-document-blank mx-auto mb-3 text-3xl text-gray-300" />
                   <div class="text-sm text-gray-500 dark:text-gray-400">
-                    暂无餐厅日志
+                    {{ restaurantLogs.length ? '当前筛选条件下暂无匹配日志' : '暂无餐厅日志' }}
                   </div>
                   <div class="mt-1 text-xs text-gray-400">
-                    开启餐厅自动化或执行操作后，会在这里追加记录。
+                    {{ restaurantLogs.length ? '尝试切换分类或清空关键词筛选。' : '开启餐厅自动化或执行操作后，会在这里追加记录。' }}
                   </div>
                 </div>
                 <div
-                  v-for="entry in restaurantLogs"
+                  v-for="entry in filteredRestaurantLogs"
                   :key="entry.id"
                   class="grid grid-cols-1 mb-0.5 gap-x-2 gap-y-1 border border-transparent rounded-md px-2.5 py-1.5 transition-colors sm:grid-cols-[auto_1fr] sm:gap-y-0 hover:bg-gray-50 dark:hover:bg-gray-800/50"
                 >
@@ -761,6 +816,18 @@ onMounted(() => {
             </BaseButton>
             <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy || dishIdInput <= 0" @click="runAction('trialRecipe', { dishId: dishIdInput, ingredientIds: [] })">
               试做
+            </BaseButton>
+          </div>
+          <div v-if="snapshot.recipeOverview?.recipes?.length" class="flex flex-wrap gap-1.5">
+            <BaseButton
+              v-for="r in snapshot.recipeOverview.recipes.filter(x => x.recipeState === 1 || x.recipeState === 4).slice(0, 6)"
+              :key="r.dishId"
+              size="sm"
+              variant="secondary"
+              :disabled="!!actionBusy"
+              @click="runAction(r.recipeState === 4 ? 'revealRecipe' : 'researchRecipe', { dishId: r.dishId })"
+            >
+              {{ r.recipeState === 4 ? `揭晓 #${r.dishId}` : `研发 #${r.dishId}` }}
             </BaseButton>
           </div>
           <div class="text-xs text-gray-500 dark:text-gray-400">

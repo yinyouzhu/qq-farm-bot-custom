@@ -111,6 +111,56 @@ message SocialView {
     bool can_clean_trash = 4;
 }
 
+message Placement {
+    int64 zone_id = 1;
+    int64 position_x = 2;
+    int64 position_y = 3;
+    int32 direction = 4;
+}
+
+message Skin {
+    int64 skin_id = 1;
+}
+
+message FurnitureBuff {
+    int64 cfg_id = 1;
+    int32 type = 2;
+    int64 effect_value = 3;
+}
+
+message Furniture {
+    int64 instance_id = 1;
+    int64 item_id = 2;
+    int64 level = 3;
+    Placement placement = 4;
+    Skin skin = 5;
+    repeated FurnitureBuff buffs = 6;
+}
+
+message PlacedFurniture {
+    int64 instance_id = 1;
+    int64 item_id = 2;
+    Placement placement = 3;
+    Skin skin = 4;
+}
+
+message Cover {
+    int64 item_id = 1;
+    repeated int64 cell_ids = 2 [packed = true];
+}
+
+message CoverChange {
+    int64 item_id = 1;
+    repeated int64 cell_ids = 2 [packed = true];
+}
+
+message LayoutChange {
+    repeated PlacedFurniture added = 1;
+    repeated PlacedFurniture updated = 2;
+    repeated int64 removed_instance_ids = 3 [packed = true];
+    repeated CoverChange covers = 4;
+}
+
 message Layout {
     int64 layout_id = 1;
     string name = 2;
@@ -118,6 +168,8 @@ message Layout {
     bool has_saved_layout = 4;
     int64 last_save_at = 5;
     int64 version = 6;
+    repeated Furniture furnitures = 7;
+    repeated Cover covers = 8;
 }
 
 message Expansion {
@@ -385,8 +437,17 @@ message TrialRecipeRequest {
     repeated int64 ingredient_ids = 2;
 }
 
+message TrialRecipeSlotMatch {
+    int32 index = 1;
+    int64 ingredient_id = 2;
+    int32 status = 3;
+}
+
 message TrialRecipeReply {
-    RecipeProgress recipe = 1;
+    bool matched = 1;
+    repeated TrialRecipeSlotMatch slots = 2;
+    repeated corepb.Item research_cost = 3;
+    RecipeTrialProgress trial_progress = 4;
 }
 
 message HostLearner {
@@ -477,9 +538,16 @@ message OrderFlowControl {
 
 message GetAllRecipeProgressRequest {}
 
-message RecipeProgressOverview {
+message RecipeSettings {
     int64 restock_threshold_permyriad = 1;
     int64 low_stock_threshold_permyriad = 2;
+}
+
+message RecipeProgressOverview {
+    int64 cuisine_id = 1;
+    uint32 cuisine_changes_used = 2;
+    map<int64, RecipeProgress> recipes = 3;
+    RecipeSettings settings = 4;
 }
 
 message SelectCuisineRequest {
@@ -571,9 +639,46 @@ message GetBuildInventoryReply {
     int64 end_level = 3;
 }
 
-message GetFurnitureLimitsRequest {}
+message SaveLayoutRequest {
+    int64 layout_id = 1;
+    LayoutChange change = 2;
+    string name = 3;
+}
 
-message GetFurnitureLimitsReply {}
+message SaveLayoutReply {
+    Layout layout = 1;
+    repeated corepb.Item costs = 2;
+}
+
+message PreviewSaveLayoutRequest {
+    int64 layout_id = 1;
+    LayoutChange change = 2;
+}
+
+message PreviewSaveLayoutReply {
+    LayoutChange change = 1;
+    repeated corepb.Item costs = 2;
+}
+
+message FurnitureLimit {
+    int32 type = 1;
+    int64 count = 2;
+}
+
+message RestaurantFurnitureLimit {
+    int64 level = 1;
+    repeated FurnitureLimit limit = 2;
+}
+
+message GetFurnitureLimitsRequest {
+    int32 type = 1;
+    int64 start_level = 2;
+    int64 end_level = 3;
+}
+
+message GetFurnitureLimitsReply {
+    repeated RestaurantFurnitureLimit limits = 1;
+}
 
 message HireCostPreview {
     int64 tier_id = 1;

@@ -19,6 +19,10 @@ export const RESTAURANT_AUTOMATION_DEFAULTS = {
     restaurant_study_dispatch: false,
     restaurant_pay_tuition: true,
     restaurant_evict_learners: false,
+    restaurant_auto_research: false,
+    restaurant_auto_replace_dish: false,
+    restaurant_auto_task_line: false,
+    restaurant_auto_furniture: false,
     restaurant_check_seconds: 300,
 };
 

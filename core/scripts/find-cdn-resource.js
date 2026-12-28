@@ -89,7 +89,13 @@ async function loadRemoteData(settings, cacheRoot, refresh) {
   const tables = [];
   for (const bundle of remoteBundleNames(settings)) {
     const configFile = path.join(versionRoot, 'bundles', `${bundle}.json`);
-    const config = await readRemoteJson(bundleConfigUrl(settings, bundle), configFile, refresh);
+    let config;
+    try {
+      config = await readRemoteJson(bundleConfigUrl(settings, bundle), configFile, refresh);
+    } catch (error) {
+      process.stderr.write(`[跳过bundle] ${bundle}: ${error.message}\n`);
+      continue;
+    }
     configs.set(bundle, config);
     for (const [indexText, value] of Object.entries(config.paths || {})) {
       const assetPath = value?.[0];
