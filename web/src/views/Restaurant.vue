@@ -580,7 +580,7 @@ onMounted(() => {
           size="sm"
           variant="secondary"
           :loading="actionBusy === 'dispatchStudy'"
-          :disabled="!!actionBusy || (snapshot.studyDispatches?.length || 0) > 0"
+          :disabled="!!actionBusy"
           @click="runAction('dispatchStudy')"
         >
           自动偷师一次
