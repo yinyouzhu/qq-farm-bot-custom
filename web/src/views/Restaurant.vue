@@ -57,6 +57,14 @@ interface RestaurantSnapshot {
     claimed: boolean
     shared: boolean
   }
+  growthFund?: {
+    activityId: string
+    title: string
+    unlocked: boolean
+    totalTiers: number
+    claimedCount: number
+    claimableCount: number
+  } | null
   studyDispatches?: Array<{
     dispatchId: number
     state: number
@@ -71,6 +79,13 @@ interface RestaurantSnapshot {
     endReason: number
     completed: boolean
     canRecall: boolean
+  }>
+  hostLearners?: Array<{
+    learnerGid: number
+    dispatchId: number
+    dishId: number
+    startAt: number
+    endAt: number
   }>
 }
 
@@ -285,6 +300,24 @@ onMounted(() => {
         >
           召回已完成偷师
         </BaseButton>
+        <BaseButton
+          size="sm"
+          variant="secondary"
+          :loading="actionBusy === 'claimTasks'"
+          :disabled="!!actionBusy"
+          @click="runAction('claimTasks')"
+        >
+          领取餐厅任务
+        </BaseButton>
+        <BaseButton
+          size="sm"
+          variant="secondary"
+          :loading="actionBusy === 'claimGrowthFund'"
+          :disabled="!!actionBusy || !(snapshot.growthFund && snapshot.growthFund.claimableCount > 0)"
+          @click="runAction('claimGrowthFund')"
+        >
+          {{ snapshot.growthFund ? `领爆单计划 (${snapshot.growthFund.claimableCount})` : '爆单计划' }}
+        </BaseButton>
       </div>
 
       <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
@@ -350,6 +383,36 @@ onMounted(() => {
               @click="runAction('recallStudy', { dispatchId: item.dispatchId })"
             >
               {{ item.completed ? '召回领奖' : '召回' }}
+            </BaseButton>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="snapshot.hostLearners?.length" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
+        <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
+          自家餐厅偷师访客（{{ snapshot.hostLearners.length }}）
+        </h3>
+        <div class="grid gap-2 sm:grid-cols-2">
+          <div
+            v-for="learner in snapshot.hostLearners"
+            :key="learner.dispatchId"
+            class="flex items-center justify-between gap-2 border border-gray-200 rounded-lg px-3 py-2 text-xs dark:border-gray-700"
+          >
+            <div>
+              <div class="font-medium text-gray-800 dark:text-gray-200">
+                好友 {{ learner.learnerGid }} · 菜品 #{{ learner.dishId }}
+              </div>
+              <div class="mt-0.5 text-gray-500 dark:text-gray-400">
+                结束时间：{{ formatDateTime(learner.endAt * 1000) }}
+              </div>
+            </div>
+            <BaseButton
+              size="sm"
+              variant="secondary"
+              :disabled="!!actionBusy"
+              @click="runAction('evictLearner', { learnerGid: learner.learnerGid, dispatchId: learner.dispatchId })"
+            >
+              驱赶
             </BaseButton>
           </div>
         </div>

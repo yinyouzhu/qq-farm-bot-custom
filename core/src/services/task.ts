@@ -375,6 +375,9 @@ function onTaskInfoNotify(taskInfo: any, context?: { globalSceneId?: number }): 
         }
         return;
     }
+    if (context?.globalSceneId === 3) {
+        return;
+    }
     if (!isAutomationOn('task')) return;
 
     const normalized: NormalizedTaskInfo = normalizeTaskInfo(taskInfo);

@@ -5,11 +5,14 @@ export const RESTAURANT_AUTOMATION_DEFAULTS = {
     restaurant_clean_trash: true,
     restaurant_claim_wage: true,
     restaurant_share: true,
+    restaurant_task: true,
+    restaurant_growth_fund: true,
     restaurant_friend_enabled: false,
     restaurant_friend_clean: true,
     restaurant_friend_mooch: false,
     restaurant_study_recall: true,
     restaurant_study_dispatch: false,
+    restaurant_evict_learners: false,
     restaurant_check_minutes: 5,
 };
 

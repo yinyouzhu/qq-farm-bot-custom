@@ -11,6 +11,7 @@ const { runWithSendContext } = require('./ranch/context');
 const GLOBAL_SCENE_RESTAURANT = 3;
 const RESTAURANT_DAY_SHARE_ID = 204;
 const RESTAURANT_DAY_SHARE_DOC_ID = 2101;
+const GROWTH_FUND_PASS_TYPE_RESTAURANT = 3;
 const SCENE_REENTRY_MS = 20_000;
 
 let nextCheckAt = 0;
@@ -31,8 +32,11 @@ function getRoutineState(): { doneToday: boolean; nextCheckAt: number } {
         || auto.restaurant_clean_trash === true
         || auto.restaurant_claim_wage === true
         || auto.restaurant_share === true
+        || auto.restaurant_task === true
+        || auto.restaurant_growth_fund === true
         || auto.restaurant_study_recall === true
         || auto.restaurant_study_dispatch === true
+        || auto.restaurant_evict_learners === true
         || (auto.restaurant_friend_enabled === true && (auto.restaurant_friend_clean === true || auto.restaurant_friend_mooch === true));
     if (!anySubOn) {
         return { doneToday: true, nextCheckAt: Infinity };
@@ -103,7 +107,132 @@ function mapSlotDto(slot: any, kind: 'main' | 'side') {
     };
 }
 
-function normalizeRestaurantSnapshot(restaurant: any, employ: any, studyDispatchesReply: any = null) {
+async function fetchGrowthFundEntry(): Promise<any | null> {
+    if (!types.ActivityListRequest || !types.ActivityListReply) return null;
+    for (const sceneId of [GLOBAL_SCENE_RESTAURANT, 1]) {
+        try {
+            const req = types.ActivityListRequest.encode(types.ActivityListRequest.fromObject({ game_scene_id: sceneId })).finish();
+            const { body } = await network.sendMsgAsync('gamepb.activitypb.ActivityService', 'List', Buffer.from(req));
+            const reply = types.ActivityListReply.decode(body);
+            const activities = Array.isArray(reply?.activities) ? reply.activities : [];
+            const match = activities.find((entry: any) => toNum(entry?.data?.growth_fund?.pass_type) === GROWTH_FUND_PASS_TYPE_RESTAURANT);
+            if (match) return match;
+        } catch {
+            // Try fallback sceneId if scene 3 isn't accepted by List.
+        }
+    }
+    return null;
+}
+
+function normalizeGrowthFund(entry: any) {
+    if (!entry?.data?.growth_fund) return null;
+    const fund = entry.data.growth_fund;
+    const tiers = (Array.isArray(fund.tiers) ? fund.tiers : []).map((tier: any) => ({
+        id: toNum(tier?.tier_id),
+        state: toNum(tier?.state),
+        claimed: toNum(tier?.state) === 3,
+        claimable: toNum(tier?.state) === 2,
+    }));
+    const claimableCount = tiers.filter((t: any) => t.claimable).length;
+    return {
+        activityId: String(entry?.activity?.id || ''),
+        title: String(entry?.activity?.name || '爆单计划'),
+        unlocked: !!fund.unlocked,
+        totalTiers: tiers.length,
+        claimedCount: tiers.filter((t: any) => t.claimed).length,
+        claimableCount,
+        tiers,
+    };
+}
+
+async function executeClaimGrowthFund(): Promise<{ claimedCount: number; title: string }> {
+    const entry = await fetchGrowthFundEntry();
+    const normalized = normalizeGrowthFund(entry);
+    if (!normalized || !normalized.activityId || normalized.claimableCount <= 0) {
+        return { claimedCount: 0, title: normalized?.title || '爆单计划' };
+    }
+    if (!types.TravelGrowthFundOperateRequest || !types.ActivityOperateReply) {
+        return { claimedCount: 0, title: normalized.title };
+    }
+    const req = types.TravelGrowthFundOperateRequest.encode(types.TravelGrowthFundOperateRequest.fromObject({
+        activity_id: normalized.activityId,
+        operate_type: 76,
+    })).finish();
+    const { body, meta } = await network.sendMsgAsync('gamepb.activitypb.ActivityService', 'Operate', Buffer.from(req));
+    if (Number(meta?.error_code ?? 0) !== 0) {
+        throw new Error(String(meta?.error_message || `爆单计划领取失败 code=${meta?.error_code}`));
+    }
+    types.ActivityOperateReply.decode(body);
+    return { claimedCount: normalized.claimableCount, title: normalized.title };
+}
+
+async function executeClaimRestaurantTasks(): Promise<number> {
+    if (!types.TaskInfoRequest || !types.TaskInfoReply) return 0;
+    const taskReq = types.TaskInfoRequest.encode(types.TaskInfoRequest.create({})).finish();
+    const { body: replyBody } = await network.sendMsgAsync('gamepb.taskpb.TaskService', 'TaskInfo', taskReq);
+    const reply = types.TaskInfoReply.decode(replyBody);
+    const info = reply?.task_info;
+    if (!info) return 0;
+
+    const allTasks = [
+        ...(Array.isArray(info.daily_tasks) ? info.daily_tasks : []),
+        ...(Array.isArray(info.growth_tasks) ? info.growth_tasks : []),
+        ...(Array.isArray(info.tasks) ? info.tasks : []),
+    ];
+    const claimableTasks = allTasks.filter((t: any) =>
+        t?.is_unlocked === true && !t?.is_claimed && toNum(t?.progress) >= toNum(t?.total_progress) && toNum(t?.total_progress) > 0,
+    );
+
+    let claimedCount = 0;
+    for (const task of claimableTasks) {
+        const taskId = toNum(task.id);
+        if (taskId <= 0) continue;
+        try {
+            const doShared = toNum(task.share_multiple) > 1;
+            const req = types.ClaimTaskRewardRequest.encode(types.ClaimTaskRewardRequest.create({
+                id: toLong(taskId),
+                do_shared: doShared,
+            })).finish();
+            await network.sendMsgAsync('gamepb.taskpb.TaskService', 'ClaimTaskReward', req);
+            claimedCount += 1;
+        } catch {
+            // Skip single task failure so others still claim.
+        }
+    }
+
+    const actives = Array.isArray(info.actives) ? info.actives : [];
+    for (const active of actives) {
+        const activeType = toNum(active?.type);
+        const curPoint = toNum(active?.cur_point);
+        const rewards = Array.isArray(active?.rewards) ? active.rewards : [];
+        const pointIds = rewards
+            .filter((r: any) => toNum(r?.status) === 2 || (toNum(r?.status) === 0 && toNum(r?.need_point) > 0 && curPoint >= toNum(r?.need_point)))
+            .map((r: any) => toNum(r?.point_id))
+            .filter((id: number) => id > 0);
+        if (pointIds.length > 0 && types.ClaimDailyRewardRequest) {
+            try {
+                const req = types.ClaimDailyRewardRequest.encode(types.ClaimDailyRewardRequest.create({
+                    type: activeType,
+                    point_ids: pointIds.map(toLong),
+                })).finish();
+                await network.sendMsgAsync('gamepb.taskpb.TaskService', 'ClaimDailyReward', req);
+                claimedCount += pointIds.length;
+            } catch {
+                // Ignore daily point claim failure.
+            }
+        }
+    }
+    return claimedCount;
+}
+
+function normalizeRestaurantSnapshot(
+    restaurant: any,
+    employ: any,
+    studyDispatchesReply: any = null,
+    hostLearnersReply: any = null,
+    growthFundEntry: any = null,
+    decorRewardsReply: any = null,
+) {
     const nowMs = Date.now();
     const profile = restaurant?.profile || {};
     const mainSlots = (Array.isArray(restaurant?.dish_slots?.main_slot) ? restaurant.dish_slots.main_slot : []).map((s: any) => mapSlotDto(s, 'main'));
@@ -171,6 +300,17 @@ function normalizeRestaurantSnapshot(restaurant: any, employ: any, studyDispatch
             canRecall,
         };
     });
+    const hostLearners = (Array.isArray(hostLearnersReply?.learners) ? hostLearnersReply.learners : []).map((l: any) => ({
+        learnerGid: toNum(l?.learner_gid),
+        dispatchId: toNum(l?.dispatch_id),
+        dishId: toNum(l?.dish_id),
+        startAt: toNum(l?.start_at),
+        endAt: toNum(l?.end_at),
+    }));
+    const decorLevels = (Array.isArray(decorRewardsReply?.levels) ? decorRewardsReply.levels : []).map((d: any) => ({
+        level: toNum(d?.level),
+        requiredScore: toNum(d?.required_score),
+    }));
 
     return {
         unlocked: true,
@@ -202,11 +342,14 @@ function normalizeRestaurantSnapshot(restaurant: any, employ: any, studyDispatch
             claimed: shareInfo.claimed === true,
             shared: BigInt(shareInfo.shareCount || 0) > 0n,
         },
+        growthFund: normalizeGrowthFund(growthFundEntry),
         studyDispatches,
+        hostLearners,
+        decorLevels,
     };
 }
 
-async function fetchRestaurantAndEmploy(initialRestaurant: any = null): Promise<{ restaurant: any; employ: any; studyDispatches: any }> {
+async function fetchRestaurantContext(initialRestaurant: any = null, includeExtended = false) {
     let restaurant = initialRestaurant;
     if (!restaurant) {
         const reply = await rpc(
@@ -232,7 +375,24 @@ async function fetchRestaurantAndEmploy(initialRestaurant: any = null): Promise<
         'RestaurantGetStudyDispatchesReply',
         {},
     ).catch(() => null);
-    return { restaurant, employ, studyDispatches };
+    const hostLearners = await rpc(
+        'gamepb.restaurantpb.RestaurantStudyService',
+        'GetHostLearners',
+        'RestaurantGetHostLearnersRequest',
+        'RestaurantGetHostLearnersReply',
+        {},
+    ).catch(() => null);
+    const growthFundEntry = includeExtended ? await fetchGrowthFundEntry().catch(() => null) : null;
+    const decorRewards = includeExtended
+        ? await rpc(
+            'gamepb.restaurantpb.RestaurantBuildService',
+            'GetDecorLevelRewards',
+            'RestaurantGetDecorLevelRewardsRequest',
+            'RestaurantGetDecorLevelRewardsReply',
+            {},
+        ).catch(() => null)
+        : null;
+    return { restaurant, employ, studyDispatches, hostLearners, growthFundEntry, decorRewards };
 }
 
 async function getSnapshot(): Promise<any> {
@@ -243,11 +403,11 @@ async function getSnapshot(): Promise<any> {
         };
     }
     return inRestaurantScene(async (initialRestaurant: any) => {
-        const { restaurant, employ, studyDispatches } = await fetchRestaurantAndEmploy(initialRestaurant);
-        if (!restaurant) {
+        const ctx = await fetchRestaurantContext(initialRestaurant, true);
+        if (!ctx.restaurant) {
             return { unlocked: true, empty: true, reason: '暂未获取到餐厅数据，请确认已在游戏内创建餐厅' };
         }
-        return normalizeRestaurantSnapshot(restaurant, employ, studyDispatches);
+        return normalizeRestaurantSnapshot(ctx.restaurant, ctx.employ, ctx.studyDispatches, ctx.hostLearners, ctx.growthFundEntry, ctx.decorRewards);
     });
 }
 
@@ -318,7 +478,14 @@ async function executeClaimWage(employ: any): Promise<number> {
         'RestaurantClaimWageRequest',
         'RestaurantClaimWageResponse',
         { employment_ids: claimableIds.map(toLong) },
-    );
+    ).catch(() => {});
+    await rpc(
+        'gamepb.restaurantpb.RestaurantStaffService',
+        'ClaimEmploymentReward',
+        'RestaurantClaimEmploymentRewardRequest',
+        'RestaurantClaimEmploymentRewardResponse',
+        { employment_ids: claimableIds.map(toLong) },
+    ).catch(() => {});
     return claimableIds.length;
 }
 
@@ -402,12 +569,35 @@ async function executeDispatchStudyToFriends(selfGid: number): Promise<{ hostGid
     return null;
 }
 
+async function executeEvictLearners(hostLearnersReply: any): Promise<number> {
+    const learners = Array.isArray(hostLearnersReply?.learners) ? hostLearnersReply.learners : [];
+    let evicted = 0;
+    for (const learner of learners) {
+        const learnerGid = toNum(learner?.learner_gid);
+        const dispatchId = toNum(learner?.dispatch_id);
+        if (learnerGid <= 0 || dispatchId <= 0) continue;
+        try {
+            await rpc(
+                'gamepb.restaurantpb.RestaurantStudyService',
+                'EvictLearner',
+                'RestaurantEvictLearnerRequest',
+                'RestaurantEvictLearnerReply',
+                { learner_gid: toLong(learnerGid), dispatch_id: toLong(dispatchId), preview_token: '' },
+            );
+            evicted += 1;
+        } catch {
+            // Ignore eviction protection window errors.
+        }
+    }
+    return evicted;
+}
+
 async function operate(action: string, input: any = {}): Promise<any> {
     if (!isUnlocked()) {
         throw new Error('餐厅尚未解锁，请先在游戏中开启餐厅');
     }
     return inRestaurantScene(async (initialRestaurant: any) => {
-        const { restaurant, employ, studyDispatches } = await fetchRestaurantAndEmploy(initialRestaurant);
+        const { restaurant, employ, studyDispatches, hostLearners } = await fetchRestaurantContext(initialRestaurant, false);
         const userState = network.getUserState();
 
         switch (action) {
@@ -436,6 +626,33 @@ async function operate(action: string, input: any = {}): Promise<any> {
                 if (claimed) log('餐厅', '餐厅每日分享奖励已领取', { module: 'restaurant', event: 'restaurant_daily_share', result: 'ok' });
                 return { ok: true, claimed, message: claimed ? '餐厅每日分享奖励已领取' : '今日已领取或暂不可分享' };
             }
+            case 'claimGrowthFund': {
+                const res = await executeClaimGrowthFund();
+                if (res.claimedCount > 0) log('餐厅', `领取「${res.title}」奖励 ${res.claimedCount} 档`, { module: 'restaurant', event: 'restaurant_growth_fund', result: 'ok', count: res.claimedCount });
+                return { ok: true, ...res, message: res.claimedCount > 0 ? `已领取 ${res.title} ${res.claimedCount} 档奖励` : '暂无可领取的爆单计划奖励' };
+            }
+            case 'claimTasks': {
+                const count = await executeClaimRestaurantTasks();
+                if (count > 0) log('餐厅', `领取餐厅任务奖励 ${count} 项`, { module: 'restaurant', event: 'restaurant_task', result: 'ok', count });
+                return { ok: true, count, message: count > 0 ? `已领取餐厅任务奖励 ${count} 项` : '暂无可领取的餐厅任务' };
+            }
+            case 'evictLearner': {
+                const learnerGid = toNum(input?.learnerGid);
+                const dispatchId = toNum(input?.dispatchId);
+                if (learnerGid > 0 && dispatchId > 0) {
+                    await rpc(
+                        'gamepb.restaurantpb.RestaurantStudyService',
+                        'EvictLearner',
+                        'RestaurantEvictLearnerRequest',
+                        'RestaurantEvictLearnerReply',
+                        { learner_gid: toLong(learnerGid), dispatch_id: toLong(dispatchId), preview_token: '' },
+                    );
+                    log('餐厅', `已驱赶偷师好友 ${learnerGid}`, { module: 'restaurant', event: 'restaurant_evict_learner', result: 'ok', learnerGid });
+                    return { ok: true, count: 1, message: `已驱赶好友 ${learnerGid}` };
+                }
+                const count = hostLearners ? await executeEvictLearners(hostLearners) : 0;
+                return { ok: true, count, message: count > 0 ? `已驱赶 ${count} 位偷师者` : '当前无可驱赶的偷师者' };
+            }
             case 'researchRecipe': {
                 const dishId = toNum(input?.dishId);
                 if (dishId <= 0) throw new Error('缺少有效的菜品 dishId');
@@ -447,6 +664,43 @@ async function operate(action: string, input: any = {}): Promise<any> {
                     { dish_id: toLong(dishId) },
                 );
                 log('餐厅', `研发菜谱 #${dishId} 完成`, { module: 'restaurant', event: 'restaurant_research', result: 'ok', dishId });
+                return { ok: true, reply };
+            }
+            case 'revealRecipe': {
+                const dishId = toNum(input?.dishId);
+                if (dishId <= 0) throw new Error('缺少有效的菜品 dishId');
+                const reply = await rpc(
+                    'gamepb.restaurantpb.RestaurantRecipeService',
+                    'RevealRecipe',
+                    'RestaurantRevealRecipeRequest',
+                    'RestaurantRevealRecipeReply',
+                    { dish_id: toLong(dishId) },
+                );
+                return { ok: true, reply };
+            }
+            case 'speedUpRecipe': {
+                const dishId = toNum(input?.dishId);
+                const count = Math.max(1, toNum(input?.count) || 1);
+                if (dishId <= 0) throw new Error('缺少有效的菜品 dishId');
+                const reply = await rpc(
+                    'gamepb.restaurantpb.RestaurantRecipeService',
+                    'SpeedUpRecipeResearch',
+                    'RestaurantSpeedUpRecipeResearchRequest',
+                    'RestaurantSpeedUpRecipeResearchReply',
+                    { dish_id: toLong(dishId), count: toLong(count) },
+                );
+                return { ok: true, reply };
+            }
+            case 'upgradeFurniture': {
+                const instanceId = toNum(input?.instanceId);
+                if (instanceId <= 0) throw new Error('缺少有效的家具 instanceId');
+                const reply = await rpc(
+                    'gamepb.restaurantpb.RestaurantBuildService',
+                    'UpgradeFurniture',
+                    'RestaurantUpgradeFurnitureRequest',
+                    'RestaurantUpgradeFurnitureReply',
+                    { instance_id: toLong(instanceId) },
+                );
                 return { ok: true, reply };
             }
             case 'friendCleanTrash': {
@@ -537,7 +791,7 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
 
     try {
         await inRestaurantScene(async (initialRestaurant: any) => {
-            const { restaurant, employ, studyDispatches } = await fetchRestaurantAndEmploy(initialRestaurant);
+            const { restaurant, employ, studyDispatches, hostLearners } = await fetchRestaurantContext(initialRestaurant, false);
             if (!restaurant) return;
 
             const userState = network.getUserState();
@@ -567,7 +821,7 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                 try {
                     const count = await executeClaimWage(employ);
                     if (count > 0) {
-                        log('餐厅', `领取打工工资（${count} 条记录）`, { module: 'restaurant', event: 'restaurant_claim_wage', result: 'ok', count });
+                        log('餐厅', `领取打工工资/雇佣奖励（${count} 条记录）`, { module: 'restaurant', event: 'restaurant_claim_wage', result: 'ok', count });
                     }
                 } catch {
                     // Ignore unclaimable wage errors.
@@ -582,6 +836,39 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                     }
                 } catch {
                     // Ignore unavailable daily share.
+                }
+            }
+
+            if (auto.restaurant_task === true) {
+                try {
+                    const count = await executeClaimRestaurantTasks();
+                    if (count > 0) {
+                        log('餐厅', `自动领取餐厅任务奖励 ${count} 项`, { module: 'restaurant', event: 'restaurant_task', result: 'ok', count });
+                    }
+                } catch {
+                    // Ignore task errors.
+                }
+            }
+
+            if (auto.restaurant_growth_fund === true) {
+                try {
+                    const res = await executeClaimGrowthFund();
+                    if (res.claimedCount > 0) {
+                        log('餐厅', `自动领取「${res.title}」奖励 ${res.claimedCount} 档`, { module: 'restaurant', event: 'restaurant_growth_fund', result: 'ok', count: res.claimedCount });
+                    }
+                } catch {
+                    // Ignore growth fund errors.
+                }
+            }
+
+            if (auto.restaurant_evict_learners === true && hostLearners) {
+                try {
+                    const evicted = await executeEvictLearners(hostLearners);
+                    if (evicted > 0) {
+                        log('餐厅', `自动驱赶自家餐厅偷师者 ${evicted} 位`, { module: 'restaurant', event: 'restaurant_evict_learner', result: 'ok', count: evicted });
+                    }
+                } catch {
+                    // Ignore eviction protection errors.
                 }
             }
 
@@ -685,6 +972,7 @@ function setStarvedSince(ts: number): void {
 module.exports = {
     GLOBAL_SCENE_RESTAURANT,
     RESTAURANT_DAY_SHARE_ID,
+    GROWTH_FUND_PASS_TYPE_RESTAURANT,
     isUnlocked,
     getRoutineState,
     getSnapshot,

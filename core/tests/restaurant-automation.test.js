@@ -52,6 +52,20 @@ test('restaurantpb proto types load and round-trip scene ext data', async () => 
     const decodedStudy = types.RestaurantGetStudyDispatchesReply.decode(studyBytes);
     assert.equal(decodedStudy.records.length, 1);
     assert.equal(Number(decodedStudy.records[0].dispatch_id), 7001);
+
+    const learnersBytes = types.RestaurantGetHostLearnersReply.encode(types.RestaurantGetHostLearnersReply.create({
+        learners: [{ learner_gid: 20001, dispatch_id: 8001, dish_id: 105, start_at: 1700000000, end_at: 1700003600 }],
+    })).finish();
+    const decodedLearners = types.RestaurantGetHostLearnersReply.decode(learnersBytes);
+    assert.equal(decodedLearners.learners.length, 1);
+    assert.equal(Number(decodedLearners.learners[0].learner_gid), 20001);
+
+    const decorBytes = types.RestaurantGetDecorLevelRewardsReply.encode(types.RestaurantGetDecorLevelRewardsReply.create({
+        levels: [{ level: 3, required_score: 1200, buffs: [{ buff_type: 1, value: 50 }] }],
+    })).finish();
+    const decodedDecor = types.RestaurantGetDecorLevelRewardsReply.decode(decorBytes);
+    assert.equal(decodedDecor.levels.length, 1);
+    assert.equal(Number(decodedDecor.levels[0].required_score), 1200);
 });
 
 test('restaurant automation defaults and setting normalization', () => {

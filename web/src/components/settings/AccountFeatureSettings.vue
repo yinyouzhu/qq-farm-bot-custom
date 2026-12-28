@@ -1137,6 +1137,16 @@ watch(() => props.currentAccountId, loadQixiFriends)
                     label="自动领取每日分享"
                   />
                   <BaseSwitch
+                    v-model="automation.automation.restaurant_task"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动领取餐厅任务"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_growth_fund"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动领取爆单计划奖励"
+                  />
+                  <BaseSwitch
                     v-model="automation.automation.restaurant_friend_enabled"
                     :disabled="saving || automation.automation.restaurant_enabled !== true"
                     label="启用好友餐厅巡查"
@@ -1160,6 +1170,11 @@ watch(() => props.currentAccountId, loadQixiFriends)
                     v-model="automation.automation.restaurant_study_dispatch"
                     :disabled="saving || automation.automation.restaurant_enabled !== true"
                     label="自动派去好友餐厅偷师"
+                  />
+                  <BaseSwitch
+                    v-model="automation.automation.restaurant_evict_learners"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动驱赶自家餐厅偷师者"
                   />
                 </div>
                 <div class="max-w-xs">
