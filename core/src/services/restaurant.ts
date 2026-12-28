@@ -861,28 +861,53 @@ async function executeRecallCompletedStudies(studyDispatches: any): Promise<numb
     return recalled;
 }
 
-async function executeDispatchStudyToFriends(selfGid: number): Promise<{ hostGid: number; dishId: number } | null> {
-    let gids: number[] = (getKnownFriendGids() || []).map(toNum).filter((g: number) => g > 0 && g !== selfGid);
-    if (gids.length === 0 && types.GetGameFriendsRequest && types.GetGameFriendsReply) {
+async function executeDispatchStudiesToFriends(
+    selfGid: number,
+    maxCount = 4,
+    activeHostGids: Set<number> = new Set(),
+): Promise<Array<{ hostGid: number; dishId: number }>> {
+    const gidSet = new Set<number>(
+        (getKnownFriendGids() || []).map((g: any) => toNum(g)).filter((g: number) => g > 0 && g !== selfGid),
+    );
+    if (gidSet.size < 10 && types.GetGameFriendsRequest && types.GetGameFriendsReply) {
         try {
             const freq = types.GetGameFriendsRequest.encode(types.GetGameFriendsRequest.create({})).finish();
             const { body: fbody } = await network.sendMsgAsync('gamepb.friendpb.FriendService', 'GetGameFriends', freq);
             const freply = types.GetGameFriendsReply.decode(fbody);
-            gids = (Array.isArray(freply?.game_friends) ? freply.game_friends : [])
-                .map((f: any) => toNum(f?.gid))
-                .filter((g: number) => g > 0 && g !== selfGid);
+            for (const f of (Array.isArray(freply?.game_friends) ? freply.game_friends : [])) {
+                const gid = toNum(f?.gid);
+                if (gid > 0 && gid !== selfGid) gidSet.add(gid);
+            }
         } catch {
             // Ignore friend sync failure.
         }
     }
-    for (const hostGid of gids.slice(0, 30)) {
+    if (gidSet.size < 10 && types.GetAllFriendsRequest && types.GetAllFriendsReply) {
+        try {
+            const freq = types.GetAllFriendsRequest.encode(types.GetAllFriendsRequest.create({ global_scene_id: GLOBAL_SCENE_RESTAURANT })).finish();
+            const { body: fbody } = await network.sendMsgAsync('gamepb.friendpb.FriendService', 'GetAllFriends', freq);
+            const freply = types.GetAllFriendsReply.decode(fbody);
+            for (const f of (Array.isArray(freply?.game_friends) ? freply.game_friends : [])) {
+                const gid = toNum(f?.gid);
+                if (gid > 0 && gid !== selfGid) gidSet.add(gid);
+            }
+        } catch {
+            // Ignore scene friend sync failure.
+        }
+    }
+
+    const gids = [...gidSet].filter(g => !activeHostGids.has(g)).concat([...gidSet].filter(g => activeHostGids.has(g)));
+    const dispatched: Array<{ hostGid: number; dishId: number }> = [];
+
+    for (const hostGid of gids.slice(0, 40)) {
+        if (dispatched.length >= maxCount) break;
         try {
             const reply = await rpc(
                 'gamepb.restaurantpb.RestaurantStudyService',
                 'GetStudyCandidates',
                 'RestaurantGetStudyCandidatesRequest',
                 'RestaurantGetStudyCandidatesReply',
-                { host_gid: toLong(hostGid), host_type: 1 },
+                { host_gid: toLong(hostGid), host_type: 0 },
             );
             const candidates = (Array.isArray(reply?.candidates) ? [...reply.candidates] : [])
                 .sort((a: any, b: any) => toNum(b?.dish_id) - toNum(a?.dish_id));
@@ -901,14 +926,21 @@ async function executeDispatchStudyToFriends(selfGid: number): Promise<{ hostGid
                 'DispatchStudy',
                 'RestaurantDispatchStudyRequest',
                 'RestaurantDispatchStudyReply',
-                { host_gid: toLong(hostGid), dish_id: toLong(dishId), host_type: 1 },
+                { host_gid: toLong(hostGid), dish_id: toLong(dishId), host_type: 0 },
             );
-            return { hostGid, dishId };
-        } catch {
-            // Try next friend if current host is full/unavailable.
+            dispatched.push({ hostGid, dishId });
+        } catch (err: any) {
+            const msg = String(err?.message || '');
+            // 自己派遣槽位已满时直接停止继续尝试
+            if (/上限|已满|slot|max/i.test(msg) && /自己|派遣|self|dispatch/i.test(msg)) break;
         }
     }
-    return null;
+    return dispatched;
+}
+
+async function executeDispatchStudyToFriends(selfGid: number): Promise<{ hostGid: number; dishId: number } | null> {
+    const list = await executeDispatchStudiesToFriends(selfGid, 1);
+    return list[0] || null;
 }
 
 async function executeEvictLearners(hostLearnersReply: any): Promise<number> {
@@ -1555,7 +1587,7 @@ async function executeAutoTaskLine(restaurant: any, employ: any, selfGid: number
                 const gids: number[] = (getKnownFriendGids() || []).map(toNum).filter((g: number) => g > 0 && g !== selfGid);
                 for (const hostGid of gids.slice(0, 2)) {
                     const view = await rpc('gamepb.restaurantpb.RestaurantService', 'GetRestaurantVisitorView', 'RestaurantGetRestaurantVisitorViewRequest', 'RestaurantGetRestaurantVisitorViewReply', {
-                        host_gid: toLong(hostGid), host_type: 1,
+                        host_gid: toLong(hostGid), host_type: 0,
                     }).catch(() => null);
                     if (view?.restaurant) {
                         await executeCleanTrash(view.restaurant, hostGid);
@@ -1707,7 +1739,7 @@ async function operate(action: string, input: any = {}): Promise<any> {
                     'GetRestaurantVisitorView',
                     'RestaurantGetRestaurantVisitorViewRequest',
                     'RestaurantGetRestaurantVisitorViewReply',
-                    { host_gid: toLong(hostGid), host_type: 1 },
+                    { host_gid: toLong(hostGid), host_type: 0 },
                 );
                 const count = view?.restaurant ? await executeCleanTrash(view.restaurant, hostGid) : 0;
                 return { ok: true, count };
@@ -1750,7 +1782,7 @@ async function operate(action: string, input: any = {}): Promise<any> {
                         'DispatchStudy',
                         'RestaurantDispatchStudyRequest',
                         'RestaurantDispatchStudyReply',
-                        { host_gid: toLong(hostGid), dish_id: toLong(dishId), host_type: 1 },
+                        { host_gid: toLong(hostGid), dish_id: toLong(dishId), host_type: 0 },
                     );
                     log('餐厅', `派遣前往好友 ${hostGid} 餐厅偷师菜品 #${dishId}`, { module: 'restaurant', event: 'restaurant_study_dispatch', result: 'ok', hostGid, dishId });
                     return { ok: true, reply, message: `已派往好友 ${hostGid} 偷师菜品 #${dishId}` };
@@ -2063,7 +2095,7 @@ async function operate(action: string, input: any = {}): Promise<any> {
                         'GetRestaurantVisitorView',
                         'RestaurantGetRestaurantVisitorViewRequest',
                         'RestaurantGetRestaurantVisitorViewReply',
-                        { host_gid: toLong(hostGid), host_type: 1 },
+                        { host_gid: toLong(hostGid), host_type: 0 },
                     );
                 } catch (err: any) {
                     const msg = String(err?.message || '');
@@ -2077,7 +2109,7 @@ async function operate(action: string, input: any = {}): Promise<any> {
                     'GetStudyCandidates',
                     'RestaurantGetStudyCandidatesRequest',
                     'RestaurantGetStudyCandidatesReply',
-                    { host_gid: toLong(hostGid), host_type: 1 },
+                    { host_gid: toLong(hostGid), host_type: 0 },
                 ).catch(() => null);
                 const friendRest = viewReply?.restaurant;
                 if (!friendRest) {
@@ -2518,12 +2550,26 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                 }
             }
 
-            if (auto.restaurant_study_dispatch === true && remainingStudyRecords === 0) {
+            if (auto.restaurant_study_dispatch === true && remainingStudyRecords < 4) {
                 try {
-                    const dispatched = await executeDispatchStudyToFriends(toNum(userState.gid));
-                    if (dispatched) {
-                        log('餐厅', `自动派遣前往好友 ${dispatched.hostGid} 餐厅偷师菜品 #${dispatched.dishId}`, {
+                    const activeHostGids = new Set<number>(
+                        (Array.isArray(studyDispatches?.records) ? studyDispatches.records : [])
+                            .filter((r: any) => toNum(r?.end_reason) === 0 && toNum(r?.host_gid) > 0)
+                            .map((r: any) => toNum(r.host_gid)),
+                    );
+                    const dispatchedList = await executeDispatchStudiesToFriends(toNum(userState.gid), Math.max(1, 4 - remainingStudyRecords), activeHostGids);
+                    const staticCfg = loadRestaurantStaticConfigs();
+                    for (const dispatched of dispatchedList) {
+                        const dishName = String(staticCfg.dishesById.get(dispatched.dishId)?.name || `#${dispatched.dishId}`);
+                        log('餐厅', `自动派遣前往好友 ${dispatched.hostGid} 餐厅偷师「${dishName}」`, {
                             module: 'restaurant', event: 'restaurant_study_dispatch', result: 'ok', ...dispatched,
+                        });
+                        recordRestaurantOperation({
+                            action: 'studyDispatch',
+                            label: `派遣偷师好友 ${dispatched.hostGid}「${dishName}」`,
+                            completed: 1,
+                            costs: [],
+                            rewards: [],
                         });
                     }
                 } catch {
@@ -2546,7 +2592,7 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                             'GetRestaurantVisitorView',
                             'RestaurantGetRestaurantVisitorViewRequest',
                             'RestaurantGetRestaurantVisitorViewReply',
-                            { host_gid: toLong(hostGid), host_type: 1 },
+                            { host_gid: toLong(hostGid), host_type: 0 },
                         );
                         const friendRest = view?.restaurant;
                         if (!friendRest) continue;
