@@ -189,11 +189,20 @@ async function executeClaimRestaurantTasks(): Promise<number> {
         if (taskId <= 0) continue;
         try {
             const doShared = toNum(task.share_multiple) > 1;
-            const req = types.ClaimTaskRewardRequest.encode(types.ClaimTaskRewardRequest.create({
-                id: toLong(taskId),
-                do_shared: doShared,
-            })).finish();
-            await network.sendMsgAsync('gamepb.taskpb.TaskService', 'ClaimTaskReward', req);
+            try {
+                const req = types.ClaimTaskRewardRequest.encode(types.ClaimTaskRewardRequest.create({
+                    id: toLong(taskId),
+                    do_shared: doShared,
+                })).finish();
+                await network.sendMsgAsync('gamepb.taskpb.TaskService', 'ClaimTaskReward', req);
+            } catch (err) {
+                if (!doShared) throw err;
+                const fallbackReq = types.ClaimTaskRewardRequest.encode(types.ClaimTaskRewardRequest.create({
+                    id: toLong(taskId),
+                    do_shared: false,
+                })).finish();
+                await network.sendMsgAsync('gamepb.taskpb.TaskService', 'ClaimTaskReward', fallbackReq);
+            }
             claimedCount += 1;
         } catch {
             // Skip single task failure so others still claim.
@@ -564,6 +573,38 @@ async function executeCleanTrash(restaurant: any, hostGid: number | string): Pro
         { host_gid: toLong(hostGid), trash_ids: trashIds.map(toLong) },
     );
     return trashIds.length;
+}
+
+async function executeAutoPlaceOrders(restaurant: any): Promise<number> {
+    const mainSlots = Array.isArray(restaurant?.dish_slots?.main_slot) ? restaurant.dish_slots.main_slot : [];
+    const hasStock = mainSlots.some((s: any) => s?.unlocked === true && toNum(s?.dish_id) > 0 && toNum(s?.remaining) > 0);
+    if (!hasStock) return 0;
+
+    const occupied = new Set(
+        (Array.isArray(restaurant?.open_orders) ? restaurant.open_orders : [])
+            .map((o: any) => toNum(o?.place_id))
+            .filter((id: number) => id > 0),
+    );
+    const candidateSeats = [1, 2, 3, 4].filter(id => !occupied.has(id));
+    if (candidateSeats.length === 0) return 0;
+
+    const nowMs = Date.now();
+    const orders = candidateSeats.map((id, idx) => ({
+        place_id: toLong(id),
+        client_order_id: toLong(nowMs + idx),
+    }));
+    try {
+        const reply = await rpc(
+            'gamepb.restaurantpb.RestaurantOrderService',
+            'ProcessOrders',
+            'RestaurantProcessOrdersRequest',
+            'RestaurantProcessOrdersReply',
+            { orders, checkout_order_ids: [], timestamp: toLong(nowMs) },
+        );
+        return Array.isArray(reply?.accepted_orders) ? reply.accepted_orders.length : 0;
+    } catch {
+        return 0;
+    }
 }
 
 async function executeProcessOrders(restaurant: any): Promise<number> {
@@ -1376,6 +1417,13 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                 const count = await executeProcessOrders(restaurant);
                 if (count > 0) {
                     log('餐厅', `结算餐厅订单 ${count} 单`, { module: 'restaurant', event: 'restaurant_process_orders', result: 'ok', count });
+                }
+            }
+
+            if (auto.restaurant_place_orders === true) {
+                const placed = await executeAutoPlaceOrders(restaurant);
+                if (placed > 0) {
+                    log('餐厅', `自动接待客人下单 ${placed} 桌`, { module: 'restaurant', event: 'restaurant_place_orders', result: 'ok', count: placed });
                 }
             }
 

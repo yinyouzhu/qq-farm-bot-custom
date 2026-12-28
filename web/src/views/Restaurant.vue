@@ -4,6 +4,14 @@ import { computed, onMounted, ref, watch } from 'vue'
 import api from '@/api'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { useAccountStore } from '@/stores/account'
+import { useStatusStore } from '@/stores/status'
+import { normalizeRuntimeLog } from '@/utils/runtime-log'
+
+const props = withDefaults(defineProps<{
+  section?: 'all' | 'overview' | 'staff' | 'decor' | 'tasks'
+}>(), {
+  section: 'all',
+})
 
 interface DishSlotItem {
   slotId: number
@@ -125,7 +133,29 @@ interface RestaurantSnapshot {
 }
 
 const accountStore = useAccountStore()
+const statusStore = useStatusStore()
 const { currentAccountId } = storeToRefs(accountStore)
+const { logs: statusLogs } = storeToRefs(statusStore)
+
+const logsLoading = ref(false)
+const restaurantLogs = computed(() => {
+  return (statusLogs.value || [])
+    .map((log: any) => normalizeRuntimeLog(log))
+    .filter((log: any) => log.module === 'restaurant' || String(log.event || '').startsWith('restaurant_'))
+    .slice(-80)
+})
+
+async function refreshLogs() {
+  if (!currentAccountId.value || logsLoading.value)
+    return
+  logsLoading.value = true
+  try {
+    await statusStore.fetchLogs(currentAccountId.value, { module: 'restaurant', limit: 80 })
+  }
+  finally {
+    logsLoading.value = false
+  }
+}
 
 const loading = ref(false)
 const actionBusy = ref<string | null>(null)
@@ -211,11 +241,16 @@ watch(currentAccountId, () => {
   snapshot.value = null
   actionNotice.value = ''
   void fetchSnapshot()
+  if (props.section === 'all')
+    void refreshLogs()
 })
 
 onMounted(() => {
-  if (currentAccountId.value)
+  if (currentAccountId.value) {
     void fetchSnapshot()
+    if (props.section === 'all')
+      void refreshLogs()
+  }
 })
 </script>
 
@@ -305,7 +340,7 @@ onMounted(() => {
         </div>
       </div>
 
-      <div class="flex flex-wrap gap-2 border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4">
+      <div v-if="props.section === 'all' || props.section === 'overview' || props.section === 'tasks'" class="flex flex-wrap gap-2 border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4">
         <BaseButton size="sm" :loading="actionBusy === 'restock'" :disabled="!!actionBusy" @click="runAction('restock')">
           一键补菜
         </BaseButton>
@@ -383,7 +418,7 @@ onMounted(() => {
         </BaseButton>
       </div>
 
-      <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
+      <div v-if="props.section === 'all' || props.section === 'overview'" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
         <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
           菜槽库存
         </h3>
@@ -428,8 +463,8 @@ onMounted(() => {
         </div>
       </div>
 
-      <div class="grid gap-4 lg:grid-cols-2">
-        <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
+      <div v-if="props.section === 'all' || props.section === 'decor' || props.section === 'staff'" class="grid gap-4 lg:grid-cols-2">
+        <div v-if="props.section === 'all' || props.section === 'decor'" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
           <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
             餐厅设置与装修布局
           </h3>
@@ -509,7 +544,7 @@ onMounted(() => {
           </div>
         </div>
 
-        <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
+        <div v-if="props.section === 'all' || props.section === 'staff'" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
           <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
             菜谱研发与员工管理
           </h3>
@@ -572,7 +607,7 @@ onMounted(() => {
         </div>
       </div>
 
-      <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
+      <div v-if="props.section === 'all' || props.section === 'staff'" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
         <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
           偷师派遣（{{ snapshot.studyDispatches?.length || 0 }}）
         </h3>
@@ -616,7 +651,7 @@ onMounted(() => {
         </div>
       </div>
 
-      <div v-if="snapshot.hostLearners?.length" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
+      <div v-if="(props.section === 'all' || props.section === 'staff') && snapshot.hostLearners?.length" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
         <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
           自家餐厅偷师访客（{{ snapshot.hostLearners.length }}）
         </h3>
@@ -656,7 +691,7 @@ onMounted(() => {
         </div>
       </div>
 
-      <div class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
+      <div v-if="props.section === 'all' || props.section === 'overview'" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
             进行中订单（{{ snapshot.openOrders?.length || 0 }}）
@@ -701,6 +736,36 @@ onMounted(() => {
             >
               {{ order.ready ? '可结算' : '进行中' }}
             </span>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="props.section === 'all'" class="border border-[var(--surface-border)] rounded-xl bg-[var(--surface-1)] p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-sm text-gray-900 font-semibold dark:text-gray-100">
+            餐厅日志（{{ restaurantLogs.length }} 条）
+          </h3>
+          <BaseButton size="sm" variant="secondary" :loading="logsLoading" :disabled="logsLoading" @click="refreshLogs">
+            刷新日志
+          </BaseButton>
+        </div>
+        <div class="max-h-72 overflow-y-auto border border-gray-200 rounded-lg p-2 space-y-1 text-xs dark:border-gray-700">
+          <div v-if="!restaurantLogs.length" class="py-6 text-center text-gray-400">
+            暂无餐厅日志，开启餐厅自动化或执行操作后会在此记录。
+          </div>
+          <div
+            v-for="entry in restaurantLogs"
+            :key="entry.id"
+            class="flex items-start gap-2 rounded px-2 py-1 hover:bg-gray-50 dark:hover:bg-gray-800/50"
+          >
+            <span class="shrink-0 text-gray-400 font-mono">{{ formatDateTime(entry.ts || 0) }}</span>
+            <span
+              class="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium"
+              :class="entry.meta?.result === 'error' ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'"
+            >
+              {{ entry.meta?.result === 'error' ? '失败' : '完成' }}
+            </span>
+            <span class="break-words text-gray-700 dark:text-gray-300">{{ entry.msg }}</span>
           </div>
         </div>
       </div>

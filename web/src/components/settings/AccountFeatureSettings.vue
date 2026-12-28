@@ -1122,6 +1122,11 @@ watch(() => props.currentAccountId, loadQixiFriends)
                     label="自动结算到期订单"
                   />
                   <BaseSwitch
+                    v-model="automation.automation.restaurant_place_orders"
+                    :disabled="saving || automation.automation.restaurant_enabled !== true"
+                    label="自动接待客人下单"
+                  />
+                  <BaseSwitch
                     v-model="automation.automation.restaurant_clean_trash"
                     :disabled="saving || automation.automation.restaurant_enabled !== true"
                     label="自动清理自家垃圾"

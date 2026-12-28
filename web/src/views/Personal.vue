@@ -13,12 +13,14 @@ import RanchTasksPanel from '@/components/ranch/RanchTasksPanel.vue'
 import TaskPanel from '@/components/TaskPanel.vue'
 import SegmentedTabs from '@/components/ui/SegmentedTabs.vue'
 import { useSceneStore } from '@/stores/scene'
+import RestaurantView from '@/views/Restaurant.vue'
 
 const sceneStore = useSceneStore()
 const { scene } = storeToRefs(sceneStore)
 
 type FarmTab = 'farm' | 'bag' | 'task'
 type RanchTab = 'animals' | 'facilities' | 'lab' | 'decor' | 'bag' | 'tasks'
+type RestaurantTab = 'overview' | 'staff' | 'decor' | 'tasks'
 
 const FARM_TABS: Array<{ value: FarmTab, label: string, icon: string }> = [
   { value: 'farm', label: '我的农场', icon: 'i-carbon-sprout' },
@@ -42,11 +44,31 @@ const RANCH_TAB_META: Record<RanchTab, { label: string, icon: string }> = {
 const RANCH_TABS = (['animals', 'facilities', 'lab', 'decor', 'bag', 'tasks'] as const)
   .map(value => ({ value, ...RANCH_TAB_META[value] }))
 
+const RESTAURANT_TABS: Array<{ value: RestaurantTab, label: string, icon: string }> = [
+  { value: 'overview', label: '我的餐厅', icon: 'i-carbon-restaurant' },
+  { value: 'staff', label: '员工与偷师', icon: 'i-carbon-user-multiple' },
+  { value: 'decor', label: '装修与布局', icon: 'i-carbon-building' },
+  { value: 'tasks', label: '日常与奖励', icon: 'i-carbon-task' },
+]
+
 const farmTab = ref<FarmTab>('farm')
 const ranchTab = ref<RanchTab>('animals')
+const restaurantTab = ref<RestaurantTab>('overview')
 
-const tabs = computed(() => (scene.value === 'ranch' ? RANCH_TABS : FARM_TABS))
-const activeTab = computed(() => (scene.value === 'ranch' ? ranchTab.value : farmTab.value))
+const tabs = computed(() => (
+  scene.value === 'ranch'
+    ? RANCH_TABS
+    : scene.value === 'restaurant'
+      ? RESTAURANT_TABS
+      : FARM_TABS
+))
+const activeTab = computed(() => (
+  scene.value === 'ranch'
+    ? ranchTab.value
+    : scene.value === 'restaurant'
+      ? restaurantTab.value
+      : farmTab.value
+))
 const tabOptions = computed(() => tabs.value.map(tab => ({ value: tab.value, label: tab.label, icon: tab.icon })))
 const activeTabModel = computed({
   get: () => activeTab.value,
@@ -57,6 +79,8 @@ const ranchMeta = computed(() => RANCH_TAB_META[ranchTab.value])
 function selectTab(value: string) {
   if (scene.value === 'ranch')
     ranchTab.value = value as RanchTab
+  else if (scene.value === 'restaurant')
+    restaurantTab.value = value as RestaurantTab
   else
     farmTab.value = value as FarmTab
 }
@@ -104,6 +128,11 @@ function selectTab(value: string) {
             <RanchTasksPanel v-else-if="activeView === 'tasks'" :state="state" @request="onRequest" />
           </template>
         </RanchSceneHost>
+        <RestaurantView
+          v-else-if="scene === 'restaurant'"
+          key="restaurant"
+          :section="restaurantTab"
+        />
         <component
           :is="farmTab === 'farm' ? FarmPanel : (farmTab === 'bag' ? BagPanel : TaskPanel)"
           v-else
