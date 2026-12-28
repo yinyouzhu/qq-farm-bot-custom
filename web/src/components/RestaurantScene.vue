@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 
 const props = defineProps<{
@@ -10,6 +10,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   action: [name: string, payload?: Record<string, any>]
 }>()
+
+const showPropsTray = ref(false)
+const useAllProps = ref(true)
+const bagItems = computed<any[]>(() => Array.isArray(props.snapshot?.bagItems) ? props.snapshot.bagItems : [])
+const totalUsableProps = computed(() =>
+  bagItems.value.filter(it => it.canUse).reduce((sum, it) => sum + Number(it.count || 0), 0),
+)
 
 const unlockedSlots = computed(() => (props.snapshot?.slots || []).filter((s: any) => s.unlocked))
 const ordersByPlace = computed(() => {
@@ -247,6 +254,71 @@ function formatRemain(ms: number) {
               </div>
             </div>
             <span class="h-2 w-2 rounded-full bg-emerald-500" title="在岗工作" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 底部：魔法帽餐厅道具入口与弹窗托盘 -->
+    <div class="mt-3 border-t border-amber-200/70 pt-3 dark:border-amber-900/40">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          class="inline-flex items-center gap-2 rounded-full border border-amber-300/90 bg-white/90 px-3 py-1.5 text-xs font-medium text-amber-800 shadow-sm transition hover:bg-amber-100/70 dark:border-amber-700/60 dark:bg-gray-900/80 dark:text-amber-300"
+          @click="showPropsTray = !showPropsTray"
+        >
+          <span class="i-carbon-magic-wand-filled text-sm text-amber-600" />
+          <span>餐厅道具（魔法帽）</span>
+          <span
+            v-if="totalUsableProps > 0"
+            class="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white"
+          >
+            {{ totalUsableProps }}
+          </span>
+          <span class="text-[11px] text-gray-400">{{ showPropsTray ? '收起' : '展开' }}</span>
+        </button>
+
+        <label v-if="showPropsTray" class="inline-flex cursor-pointer items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300">
+          <input v-model="useAllProps" type="checkbox" class="rounded border-gray-300 text-amber-600 focus:ring-amber-500">
+          <span>一键使用（全部数量）</span>
+        </label>
+      </div>
+
+      <div
+        v-if="showPropsTray"
+        class="mt-2.5 rounded-xl border border-amber-200/80 bg-white/90 p-3 shadow-sm dark:border-amber-900/40 dark:bg-gray-900/80"
+      >
+        <div v-if="!bagItems.length" class="py-3 text-center text-xs text-gray-400">
+          背包暂无可用餐厅道具（可在「礼包商城」购买或每日分享获取外卖道具）
+        </div>
+        <div v-else class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <div
+            v-for="item in bagItems"
+            :key="item.id"
+            class="flex items-center justify-between gap-2 rounded-lg border border-amber-200/70 bg-amber-50/50 px-3 py-2 text-xs dark:border-amber-900/30 dark:bg-amber-950/20"
+          >
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 font-semibold text-gray-800 dark:text-gray-100">
+                <span class="truncate">{{ item.name }}</span>
+                <span class="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                  ×{{ item.count }}
+                </span>
+              </div>
+              <div v-if="item.desc" class="mt-0.5 truncate text-[11px] text-gray-500 dark:text-gray-400" :title="item.desc">
+                {{ item.desc }}
+              </div>
+            </div>
+            <BaseButton
+              v-if="item.canUse"
+              size="sm"
+              variant="primary"
+              :disabled="!!actionBusy || item.count <= 0"
+              :loading="actionBusy === 'useRestaurantItem'"
+              @click="emit('action', 'useRestaurantItem', { itemId: item.id, count: useAllProps ? item.count : 1, useAll: useAllProps })"
+            >
+              {{ useAllProps ? '一键使用' : '使用 1 个' }}
+            </BaseButton>
+            <span v-else class="shrink-0 text-[11px] text-gray-400">背包持有</span>
           </div>
         </div>
       </div>

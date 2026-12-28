@@ -9,13 +9,22 @@ import { useToastStore } from '@/stores/toast'
 interface RestaurantShopGood {
   goodsId: number
   slotType: number
+  slotLabel?: string
   name: string
   priceId: number
   priceName: string
   priceCount: number
   originalPrice: number
+  discountText?: string
+  isDiscounted?: boolean
   isFree: boolean
+  limitType?: number
+  limitCount?: number
+  boughtCount?: number
   remaining: number | null
+  shareOnly?: boolean
+  shareId?: number
+  shareStatus?: number
   available: boolean
   rewards: Array<{ id: number, name: string, count: number }>
 }
@@ -32,8 +41,32 @@ const activeSlotFilter = ref<number>(0)
 
 const slotTabs = computed(() => {
   const slots = [...new Set(goods.value.map(g => g.slotType))].sort((a, b) => a - b)
-  return [{ value: 0, label: '全部' }, ...slots.map(s => ({ value: s, label: `分区 ${s}` }))]
+  const has7 = slots.includes(7)
+  const labelFor = (s: number) => {
+    if (s === 6) return '礼包商城'
+    if (s === 7) return '特惠商城'
+    if (s === 5) return has7 ? '特惠商城 #5' : '特惠商城'
+    const fromServer = goods.value.find(g => g.slotType === s)?.slotLabel
+    return fromServer || `分区 ${s}`
+  }
+  return [{ value: 0, label: '全部' }, ...slots.map(s => ({ value: s, label: labelFor(s) }))]
 })
+
+function limitText(item: RestaurantShopGood) {
+  if (item.remaining === null) return ''
+  const prefix = item.limitType === 1
+    ? '每日限购'
+    : item.limitType === 2
+      ? '每周限购'
+      : item.limitType === 3
+        ? '每月限购'
+        : item.limitType === 4
+          ? '永久限购'
+          : '限购'
+  if ((item.limitCount || 0) > 0)
+    return `${prefix} ${item.boughtCount ?? 0}/${item.limitCount}`
+  return `${prefix}余 ${item.remaining}`
+}
 
 const visibleGoods = computed(() => {
   if (activeSlotFilter.value === 0)
@@ -76,6 +109,9 @@ async function buyGood(item: RestaurantShopGood) {
       priceId: item.priceId,
       priceCount: item.priceCount,
       priceName: item.priceName,
+      shareOnly: !!item.shareOnly,
+      shareId: item.shareId || 0,
+      shareStatus: item.shareStatus || 0,
     })
     if (res.data?.ok) {
       toast.success(res.data?.data?.message || `已购买 ${item.name}`)
@@ -162,11 +198,19 @@ onMounted(() => {
       >
         <div>
           <div class="flex items-start justify-between gap-2">
-            <div class="font-medium text-gray-900 dark:text-gray-100">
-              {{ item.name }}
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="font-medium text-gray-900 dark:text-gray-100">
+                {{ item.name }}
+              </span>
+              <span v-if="item.discountText" class="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 dark:bg-rose-900/40 dark:text-rose-300">
+                {{ item.discountText }}
+              </span>
+              <span v-if="item.slotLabel" class="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
+                {{ item.slotLabel }}
+              </span>
             </div>
             <span v-if="item.remaining !== null" class="shrink-0 rounded bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-500 dark:bg-gray-700 dark:text-gray-300">
-              限购余 {{ item.remaining }}
+              {{ limitText(item) }}
             </span>
           </div>
           <div class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
@@ -176,7 +220,12 @@ onMounted(() => {
 
         <div class="mt-4 flex items-center justify-between gap-2 border-t border-gray-100 pt-3 dark:border-gray-700">
           <div class="text-sm font-semibold text-amber-600 dark:text-amber-400">
-            {{ item.isFree ? '免费' : `${item.priceCount} ${item.priceName}` }}
+            <template v-if="item.shareOnly && item.shareStatus !== 2">
+              分享免费领
+            </template>
+            <template v-else>
+              {{ item.isFree ? '免费' : `${item.priceCount} ${item.priceName}` }}
+            </template>
           </div>
           <BaseButton
             size="sm"
@@ -185,7 +234,7 @@ onMounted(() => {
             :loading="buyingId === item.goodsId"
             @click="buyGood(item)"
           >
-            {{ item.available ? (item.isFree ? '免费领取' : '购买') : '不可购买' }}
+            {{ item.available ? (item.shareOnly && item.shareStatus !== 2 ? '分享领取' : (item.isFree ? '免费领取' : '购买')) : '不可购买' }}
           </BaseButton>
         </div>
       </div>

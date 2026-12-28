@@ -799,6 +799,49 @@ async function fetchRestaurantContext(initialRestaurant: any = null, includeExte
     };
 }
 
+const RESTAURANT_USABLE_ITEM_IDS = new Set([80041, 80042, 80043]);
+const RESTAURANT_PROP_ITEM_IDS = new Set([80041, 80042, 80043, 1035, 6020, 6021, 6022, 6023, 390001]);
+
+async function fetchRestaurantBagItems(): Promise<Array<{ id: number; uid: number; name: string; count: number; type: number; desc: string; canUse: boolean }>> {
+    if (!types.BagRequest || !types.BagReply) return [];
+    try {
+        const breq = types.BagRequest.encode(types.BagRequest.create({})).finish();
+        const { body: bbody } = await network.sendMsgAsync('gamepb.itempb.ItemService', 'Bag', breq);
+        const breply = types.BagReply.decode(bbody);
+        const rawItems = Array.isArray(breply?.item_bag?.items) ? breply.item_bag.items : [];
+        const staticCfg = loadRestaurantStaticConfigs();
+        const merged = new Map<number, { id: number; uid: number; name: string; count: number; type: number; desc: string; canUse: boolean }>();
+        for (const it of rawItems) {
+            const id = toNum(it?.id);
+            const count = toNum(it?.count);
+            if (id <= 0 || count <= 0) continue;
+            const cfg = staticCfg.items.get(id);
+            const type = toNum(cfg?.type);
+            if (!RESTAURANT_PROP_ITEM_IDS.has(id) && type !== 201 && type !== 204 && type !== 209) continue;
+            const prev = merged.get(id);
+            if (prev) {
+                prev.count += count;
+            } else {
+                merged.set(id, {
+                    id,
+                    uid: toNum(it?.uid),
+                    name: String(cfg?.name || `道具#${id}`),
+                    count,
+                    type,
+                    desc: String(cfg?.desc || ''),
+                    canUse: RESTAURANT_USABLE_ITEM_IDS.has(id),
+                });
+            }
+        }
+        return Array.from(merged.values()).sort((a, b) => {
+            if (a.canUse !== b.canUse) return a.canUse ? -1 : 1;
+            return a.id - b.id;
+        });
+    } catch {
+        return [];
+    }
+}
+
 async function getSnapshot(): Promise<any> {
     if (!isUnlocked()) {
         return {
@@ -807,11 +850,14 @@ async function getSnapshot(): Promise<any> {
         };
     }
     return inRestaurantScene(async (initialRestaurant: any) => {
-        const ctx = await fetchRestaurantContext(initialRestaurant, true);
+        const [ctx, bagItems] = await Promise.all([
+            fetchRestaurantContext(initialRestaurant, true),
+            fetchRestaurantBagItems(),
+        ]);
         if (!ctx.restaurant) {
             return { unlocked: true, empty: true, reason: '暂未获取到餐厅数据，请确认已在游戏内创建餐厅' };
         }
-        return normalizeRestaurantSnapshot(
+        const snap = normalizeRestaurantSnapshot(
             ctx.restaurant,
             ctx.employ,
             ctx.studyDispatches,
@@ -823,6 +869,7 @@ async function getSnapshot(): Promise<any> {
             ctx.employmentRecords,
             ctx.layoutSet,
         );
+        return { ...snap, bagItems };
     });
 }
 
@@ -2552,9 +2599,15 @@ async function operate(action: string, input: any = {}): Promise<any> {
                                 const priceCount = toNum(g?.discount_price) > 0 && toNum(g?.discount_price) < toNum(g?.price?.count)
                                     ? toNum(g?.discount_price)
                                     : toNum(g?.price?.count);
+                                const limitType = toNum(g?.purchase_limit?.limit_type);
                                 const limitCount = toNum(g?.purchase_limit?.limit_count);
                                 const boughtCount = toNum(g?.purchase_limit?.bought_count);
                                 const remaining = limitCount > 0 ? Math.max(0, limitCount - boughtCount) : null;
+                                const shareOnly = Boolean(g?.share?.share_only);
+                                const shareId = toNum(g?.share?.share_id);
+                                const shareStatus = toNum(g?.share?.share_status);
+                                const discountText = String(g?.discount_text || '');
+                                const slotLabel = slotType === 6 ? '礼包商城' : ((slotType === 5 || slotType === 7) ? '特惠商城' : `分区 ${slotType}`);
                                 const rewards = (Array.isArray(g?.reward_items) ? g.reward_items : []).map((it: any) => {
                                     const iid = toNum(it?.id);
                                     return {
@@ -2566,13 +2619,22 @@ async function operate(action: string, input: any = {}): Promise<any> {
                                 goodsMap.set(gid, {
                                     goodsId: gid,
                                     slotType,
+                                    slotLabel,
                                     name: String(g?.name || rewards[0]?.name || `商品#${gid}`),
                                     priceId,
                                     priceName: priceId === 1034 ? '美食金币' : (priceId === 1036 ? '厨神券' : (priceId === 1002 ? '钻石' : (priceId === 1001 ? '金币' : String(staticCfg.items.get(priceId)?.name || `货币#${priceId}`)))),
                                     priceCount,
                                     originalPrice: toNum(g?.price?.count),
+                                    discountText,
+                                    isDiscounted: Boolean(g?.is_discounted),
                                     isFree: Boolean(g?.is_free) && priceCount === 0,
+                                    limitType,
+                                    limitCount,
+                                    boughtCount,
                                     remaining,
+                                    shareOnly,
+                                    shareId,
+                                    shareStatus,
                                     available: !g?.is_owned && !g?.ad_only && (remaining === null || remaining > 0) && (g?.is_available !== false),
                                     rewards,
                                 });
@@ -2612,8 +2674,22 @@ async function operate(action: string, input: any = {}): Promise<any> {
                 const priceId = toNum(input?.priceId);
                 const priceCount = Math.max(0, toNum(input?.priceCount));
                 const priceName = String(input?.priceName || (priceId === 1034 ? '美食金币' : (priceId === 1036 ? '厨神券' : '货币')));
+                const shareOnly = Boolean(input?.shareOnly);
+                const shareId = toNum(input?.shareId);
+                const shareStatus = toNum(input?.shareStatus);
                 if (goodsId <= 0) throw new Error('缺少有效的 goodsId');
                 if (!types.PurchaseRequest || !types.PurchaseResponse) throw new Error('商城购买协议未加载');
+                if (shareOnly && shareId > 0 && shareStatus !== 2 && types.ReportShareRequest) {
+                    try {
+                        const sbody = types.ReportShareRequest.encode(types.ReportShareRequest.create({
+                            share_id: toLong(shareId),
+                            doc_id: toLong(0),
+                        })).finish();
+                        await network.sendMsgAsync('gamepb.sharepb.ShareService', 'ReportShare', sbody);
+                    } catch {
+                        // Ignore share report errors; Purchase will validate eligibility.
+                    }
+                }
                 const body = types.PurchaseRequest.encode(types.PurchaseRequest.create({
                     goods_id: goodsId,
                     count,
@@ -2632,6 +2708,77 @@ async function operate(action: string, input: any = {}): Promise<any> {
                     rewards: [{ id: goodsId, name, count }],
                 });
                 return { ok: true, message: `已购买 ${name} ×${count}` };
+            }
+            case 'useRestaurantItem': {
+                const itemId = toNum(input?.itemId);
+                const useAll = Boolean(input?.useAll);
+                const reqCount = Math.max(1, toNum(input?.count) || 1);
+                if (itemId <= 0) throw new Error('缺少有效的 itemId');
+                if (!RESTAURANT_USABLE_ITEM_IDS.has(itemId)) {
+                    throw new Error('该道具暂不支持在此直接使用');
+                }
+                if (!types.BagRequest || !types.BagReply || !types.UseRequest || !types.UseReply) {
+                    throw new Error('背包/使用道具协议未加载');
+                }
+                const breq = types.BagRequest.encode(types.BagRequest.create({})).finish();
+                const { body: bbody } = await network.sendMsgAsync('gamepb.itempb.ItemService', 'Bag', breq);
+                const breply = types.BagReply.decode(bbody);
+                const bagItems = Array.isArray(breply?.item_bag?.items) ? breply.item_bag.items : [];
+                const stacks = bagItems.filter((it: any) => toNum(it?.id) === itemId && toNum(it?.count) > 0);
+                const totalAvailable = stacks.reduce((sum: number, it: any) => sum + toNum(it?.count), 0);
+                if (totalAvailable <= 0) throw new Error('背包中暂无该道具');
+                const targetCount = useAll ? totalAvailable : Math.min(reqCount, totalAvailable);
+                const staticCfg = loadRestaurantStaticConfigs();
+                const itemName = String(staticCfg.items.get(itemId)?.name || `道具#${itemId}`);
+                let replyRewards: any[] = [];
+                if (targetCount > 1 && types.BatchUseRequest && types.BatchUseReply) {
+                    let remain = targetCount;
+                    const payload: any[] = [];
+                    for (const st of stacks) {
+                        const take = Math.min(remain, toNum(st?.count));
+                        if (take <= 0) continue;
+                        payload.push({ id: toLong(itemId), count: toLong(take), uid: toLong(toNum(st?.uid)) });
+                        remain -= take;
+                        if (remain <= 0) break;
+                    }
+                    const ubody = types.BatchUseRequest.encode(types.BatchUseRequest.create({ items: payload })).finish();
+                    const { body: rbody } = await network.sendMsgAsync('gamepb.itempb.ItemService', 'BatchUse', ubody);
+                    const ureply = types.BatchUseReply.decode(rbody);
+                    replyRewards = Array.isArray(ureply?.items) ? ureply.items : [];
+                } else {
+                    const first = stacks[0];
+                    const ubody = types.UseRequest.encode(types.UseRequest.create({
+                        item: { id: toLong(itemId), count: toLong(targetCount), uid: toLong(toNum(first?.uid)) },
+                    })).finish();
+                    const { body: rbody } = await network.sendMsgAsync('gamepb.itempb.ItemService', 'Use', ubody);
+                    const ureply = types.UseReply.decode(rbody);
+                    replyRewards = Array.isArray(ureply?.items) ? ureply.items : [];
+                }
+                const normalizedRewards = replyRewards.map((it: any) => {
+                    const iid = toNum(it?.id);
+                    return {
+                        id: iid,
+                        name: String(staticCfg.items.get(iid)?.name || `物品#${iid}`),
+                        count: toNum(it?.count),
+                    };
+                });
+                const rewardText = normalizedRewards.map((r: any) => `${r.name}×${r.count}`).join('、');
+                log('餐厅', `使用餐厅道具「${itemName}」×${targetCount}${rewardText ? `（获得 ${rewardText}）` : ''}`, {
+                    module: 'restaurant', event: 'restaurant_use_item', result: 'ok', itemId, count: targetCount,
+                });
+                recordRestaurantOperation({
+                    action: 'useItem',
+                    label: `使用 ${itemName} ×${targetCount}`,
+                    completed: targetCount,
+                    costs: [{ id: itemId, name: itemName, count: targetCount }],
+                    rewards: normalizedRewards,
+                });
+                return {
+                    ok: true,
+                    usedCount: targetCount,
+                    rewards: normalizedRewards,
+                    message: `已使用 ${itemName} ×${targetCount}${rewardText ? `，获得 ${rewardText}` : ''}`,
+                };
             }
             default:
                 throw new Error(`未知的餐厅操作: ${action}`);
