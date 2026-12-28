@@ -7,6 +7,7 @@ const { types } = require('../utils/proto');
 const { log, toNum, toLong } = require('../utils/utils');
 const { runExclusiveAutomationTask } = require('./automation-lock');
 const { runWithSendContext } = require('./ranch/context');
+const { recordRestaurantOperation } = require('./operation-ledger');
 
 const GLOBAL_SCENE_RESTAURANT = 3;
 const RESTAURANT_DAY_SHARE_ID = 204;
@@ -759,6 +760,13 @@ async function executeProcessOrders(restaurant: any): Promise<number> {
     if (orderReply?.dish_slots) {
         restaurant.dish_slots = orderReply.dish_slots;
     }
+    recordRestaurantOperation({
+        action: 'processOrders',
+        label: `结算餐厅订单 ${readyOrderIds.length} 单`,
+        completed: readyOrderIds.length,
+        costs: [],
+        rewards: [],
+    });
     return readyOrderIds.length;
 }
 
@@ -2048,35 +2056,50 @@ async function operate(action: string, input: any = {}): Promise<any> {
             case 'getFriendRestaurant': {
                 const hostGid = toNum(input?.hostGid);
                 if (hostGid <= 0) throw new Error('缺少有效的 hostGid');
-                const [viewReply, candidatesReply] = await Promise.all([
-                    rpc(
+                let viewReply: any = null;
+                try {
+                    viewReply = await rpc(
                         'gamepb.restaurantpb.RestaurantService',
                         'GetRestaurantVisitorView',
                         'RestaurantGetRestaurantVisitorViewRequest',
                         'RestaurantGetRestaurantVisitorViewReply',
                         { host_gid: toLong(hostGid), host_type: 1 },
-                    ),
-                    rpc(
-                        'gamepb.restaurantpb.RestaurantStudyService',
-                        'GetStudyCandidates',
-                        'RestaurantGetStudyCandidatesRequest',
-                        'RestaurantGetStudyCandidatesReply',
-                        { host_gid: toLong(hostGid), host_type: 1 },
-                    ).catch(() => null),
-                ]);
+                    );
+                } catch (err: any) {
+                    const msg = String(err?.message || '');
+                    if (/未创建|RestaurantNotCreated|未开启|not\s*created/i.test(msg)) {
+                        return { ok: true, notCreated: true, hostGid, message: '该好友尚未创建餐厅' };
+                    }
+                    throw err;
+                }
+                const candidatesReply = await rpc(
+                    'gamepb.restaurantpb.RestaurantStudyService',
+                    'GetStudyCandidates',
+                    'RestaurantGetStudyCandidatesRequest',
+                    'RestaurantGetStudyCandidatesReply',
+                    { host_gid: toLong(hostGid), host_type: 1 },
+                ).catch(() => null);
                 const friendRest = viewReply?.restaurant;
-                if (!friendRest) throw new Error('未能获取到好友餐厅信息');
-                const mapSlot = (s: any, slotGroup: string) => ({
-                    slotId: toNum(s?.slot_id),
-                    slotGroup,
-                    slotType: toNum(s?.slot_type),
-                    unlocked: Boolean(s?.unlocked),
-                    dishId: toNum(s?.dish_id),
-                    remaining: toNum(s?.remaining),
-                    capacity: toNum(s?.capacity),
-                });
+                if (!friendRest) {
+                    return { ok: true, notCreated: true, hostGid, message: '该好友尚未创建餐厅' };
+                }
+                const staticCfg = loadRestaurantStaticConfigs();
+                const mapSlot = (s: any, slotGroup: string) => {
+                    const dishId = toNum(s?.dish_id);
+                    return {
+                        slotId: toNum(s?.slot_id),
+                        slotGroup,
+                        slotType: toNum(s?.slot_type),
+                        unlocked: Boolean(s?.unlocked),
+                        dishId,
+                        dishName: dishId > 0 ? String(staticCfg.dishesById.get(dishId)?.name || '') : '',
+                        remaining: toNum(s?.remaining),
+                        capacity: toNum(s?.capacity),
+                    };
+                };
                 return {
                     ok: true,
+                    notCreated: false,
                     hostGid,
                     profile: {
                         name: String(friendRest?.profile?.name || ''),
@@ -2102,23 +2125,140 @@ async function operate(action: string, input: any = {}): Promise<any> {
                         placerGid: toNum(s?.placer_gid),
                         expireAt: toNum(s?.expire_at),
                     })),
-                    learners: (Array.isArray(friendRest?.learners) ? friendRest.learners : []).map((l: any) => ({
-                        learnerGid: toNum(l?.learner_gid),
-                        dispatchId: toNum(l?.dispatch_id),
-                        dishId: toNum(l?.dish_id),
-                        startAt: toNum(l?.start_at),
-                        protectionEndAt: toNum(l?.protection_end_at),
-                    })),
+                    learners: (Array.isArray(friendRest?.learners) ? friendRest.learners : []).map((l: any) => {
+                        const dishId = toNum(l?.dish_id);
+                        return {
+                            learnerGid: toNum(l?.learner_gid),
+                            dispatchId: toNum(l?.dispatch_id),
+                            dishId,
+                            dishName: dishId > 0 ? String(staticCfg.dishesById.get(dishId)?.name || '') : '',
+                            startAt: toNum(l?.start_at),
+                            protectionEndAt: toNum(l?.protection_end_at),
+                        };
+                    }),
                     studyCandidates: (Array.isArray(candidatesReply?.candidates) ? [...candidatesReply.candidates] : [])
                         .sort((a: any, b: any) => toNum(b?.dish_id) - toNum(a?.dish_id))
-                        .map((c: any) => ({
-                            dishId: toNum(c?.dish_id),
-                            totalProficiency: toNum(c?.total_proficiency),
-                            proficiencyCap: toNum(c?.proficiency_cap),
-                            expectedProficiency: toNum(c?.preview?.expected_proficiency),
-                            planStudySec: toNum(c?.preview?.plan_study_sec),
-                        })),
+                        .map((c: any) => {
+                            const dishId = toNum(c?.dish_id);
+                            return {
+                                dishId,
+                                dishName: dishId > 0 ? String(staticCfg.dishesById.get(dishId)?.name || '') : '',
+                                totalProficiency: toNum(c?.total_proficiency),
+                                proficiencyCap: toNum(c?.proficiency_cap),
+                                expectedProficiency: toNum(c?.preview?.expected_proficiency),
+                                planStudySec: toNum(c?.preview?.plan_study_sec),
+                            };
+                        }),
                 };
+            }
+            case 'getShop': {
+                const staticCfg = loadRestaurantStaticConfigs();
+                const goodsMap = new Map<number, any>();
+                if (types.GetMallListBySlotTypeRequest && types.GetMallListBySlotTypeResponse) {
+                    const slots = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+                    for (const slotType of slots) {
+                        try {
+                            const body = types.GetMallListBySlotTypeRequest.encode(types.GetMallListBySlotTypeRequest.create({
+                                slot_type: slotType,
+                                is_manual_open: true,
+                                global_scene_id: GLOBAL_SCENE_RESTAURANT,
+                            })).finish();
+                            const { body: rbody } = await network.sendMsgAsync('gamepb.mallpb.MallService', 'GetMallListBySlotType', body, {
+                                expectedErrorCodes: [1031002],
+                            });
+                            const reply = types.GetMallListBySlotTypeResponse.decode(rbody);
+                            const rawList = Array.isArray(reply?.goods_list) ? reply.goods_list : [];
+                            for (const entry of rawList) {
+                                let g: any = entry;
+                                if ((Buffer.isBuffer(entry) || entry instanceof Uint8Array) && types.MallGoods) {
+                                    try { g = types.MallGoods.decode(entry); } catch { continue; }
+                                }
+                                const gid = toNum(g?.goods_id);
+                                if (gid <= 0 || goodsMap.has(gid)) continue;
+                                const priceId = toNum(g?.price?.id);
+                                const priceCount = toNum(g?.discount_price) > 0 && toNum(g?.discount_price) < toNum(g?.price?.count)
+                                    ? toNum(g?.discount_price)
+                                    : toNum(g?.price?.count);
+                                const limitCount = toNum(g?.purchase_limit?.limit_count);
+                                const boughtCount = toNum(g?.purchase_limit?.bought_count);
+                                const remaining = limitCount > 0 ? Math.max(0, limitCount - boughtCount) : null;
+                                const rewards = (Array.isArray(g?.reward_items) ? g.reward_items : []).map((it: any) => {
+                                    const iid = toNum(it?.id);
+                                    return {
+                                        id: iid,
+                                        name: String(staticCfg.items.get(iid)?.name || `物品#${iid}`),
+                                        count: toNum(it?.count),
+                                    };
+                                });
+                                goodsMap.set(gid, {
+                                    goodsId: gid,
+                                    slotType,
+                                    name: String(g?.name || rewards[0]?.name || `商品#${gid}`),
+                                    priceId,
+                                    priceName: priceId === 1034 ? '美食金币' : (priceId === 1036 ? '厨神券' : (priceId === 1002 ? '钻石' : (priceId === 1001 ? '金币' : String(staticCfg.items.get(priceId)?.name || `货币#${priceId}`)))),
+                                    priceCount,
+                                    originalPrice: toNum(g?.price?.count),
+                                    isFree: Boolean(g?.is_free) && priceCount === 0,
+                                    remaining,
+                                    available: !g?.is_owned && !g?.ad_only && (remaining === null || remaining > 0) && (g?.is_available !== false),
+                                    rewards,
+                                });
+                            }
+                        } catch {
+                            // Skip unavailable mall slot types.
+                        }
+                    }
+                }
+                const balances: Record<number, number> = { 1034: 0, 1036: 0, 1002: toNum(userState.diamond), 1001: toNum(userState.gold) };
+                if (types.BagRequest && types.BagReply) {
+                    try {
+                        const breq = types.BagRequest.encode(types.BagRequest.create({ global_scene_id: GLOBAL_SCENE_RESTAURANT })).finish();
+                        const { body: bbody } = await network.sendMsgAsync('gamepb.itempb.ItemService', 'Bag', breq);
+                        const breply = types.BagReply.decode(bbody);
+                        const bagItems = Array.isArray(breply?.item_bag?.items) ? breply.item_bag.items : [];
+                        for (const it of bagItems) {
+                            const iid = toNum(it?.id);
+                            if (iid === 1034 || iid === 1036 || iid === 1002 || iid === 1001) {
+                                balances[iid] = toNum(it?.count);
+                            }
+                        }
+                    } catch {
+                        // Ignore bag read errors.
+                    }
+                }
+                return {
+                    ok: true,
+                    balances,
+                    goods: Array.from(goodsMap.values()),
+                };
+            }
+            case 'buyShopGoods': {
+                const goodsId = toNum(input?.goodsId);
+                const count = Math.max(1, toNum(input?.count) || 1);
+                const name = String(input?.name || `商品#${goodsId}`);
+                const priceId = toNum(input?.priceId);
+                const priceCount = Math.max(0, toNum(input?.priceCount));
+                const priceName = String(input?.priceName || (priceId === 1034 ? '美食金币' : (priceId === 1036 ? '厨神券' : '货币')));
+                if (goodsId <= 0) throw new Error('缺少有效的 goodsId');
+                if (!types.PurchaseRequest || !types.PurchaseResponse) throw new Error('商城购买协议未加载');
+                const body = types.PurchaseRequest.encode(types.PurchaseRequest.create({
+                    goods_id: goodsId,
+                    count,
+                })).finish();
+                const { body: rbody } = await network.sendMsgAsync('gamepb.mallpb.MallService', 'Purchase', body);
+                const reply = types.PurchaseResponse.decode(rbody);
+                if (reply?.success !== true) throw new Error('购买未成功，请刷新商品列表核对');
+                log('餐厅', `餐厅商店购买「${name}」×${count}`, {
+                    module: 'restaurant', event: 'restaurant_buy_shop', result: 'ok', goodsId, count,
+                });
+                recordRestaurantOperation({
+                    action: 'buyShop',
+                    label: `购买 ${name} ×${count}`,
+                    completed: count,
+                    costs: priceId > 0 && priceCount > 0 ? [{ id: priceId, name: priceName, count: priceCount * count }] : [],
+                    rewards: [{ id: goodsId, name, count }],
+                });
+                return { ok: true, message: `已购买 ${name} ×${count}` };
             }
             default:
                 throw new Error(`未知的餐厅操作: ${action}`);
@@ -2430,6 +2570,16 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                                 const exp = toNum(mooch?.exp);
                                 if (coin > 0 || exp > 0) {
                                     log('餐厅', `在好友 ${hostGid} 餐厅蹭饭获得 金币+${coin} 经验+${exp}`, { module: 'restaurant', event: 'restaurant_friend_mooch', result: 'ok', hostGid, coin, exp });
+                                    recordRestaurantOperation({
+                                        action: 'friendMooch',
+                                        label: `好友 ${hostGid} 餐厅蹭饭`,
+                                        completed: 1,
+                                        costs: [],
+                                        rewards: [
+                                            ...(coin > 0 ? [{ id: 1034, name: '美食金币', count: coin }] : []),
+                                            ...(exp > 0 ? [{ id: 1104, name: '餐厅经验', count: exp }] : []),
+                                        ],
+                                    });
                                 }
                             } catch {
                                 // Mooch limits or guard catches are expected occasionally.

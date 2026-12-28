@@ -15,7 +15,7 @@ const { formatSystemDateTime24 } = require('../../utils/utils');
 const { bindWxCredentialFromCode, peekWxCredentialOpenid } = require('../../services/wx-login/credential-binding');
 const { DEFAULT_WX_KICKOUT_RELOGIN } = require('../../services/wx-login/reconnect-config');
 const { readLedger } = require('../../services/currency-ledger');
-const { readFarmLedger, readRanchLedger } = require('../../services/operation-ledger');
+const { readFarmLedger, readRanchLedger, readRestaurantLedger } = require('../../services/operation-ledger');
 
 const {
     getAccId,
@@ -785,8 +785,8 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
         const id = getAccId(ctx, req);
         if (!id) return res.status(400).json({ ok: false, error: 'Missing x-account-id' });
         const scene = String(req.query.scene || 'farm');
-        if (scene !== 'farm' && scene !== 'ranch') {
-            return res.status(400).json({ ok: false, error: 'scene 只能是 farm 或 ranch' });
+        if (scene !== 'farm' && scene !== 'ranch' && scene !== 'restaurant') {
+            return res.status(400).json({ ok: false, error: 'scene 只能是 farm、ranch 或 restaurant' });
         }
         try {
             const query = {
@@ -795,7 +795,9 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
                 limit: req.query.limit,
                 before: req.query.before ? String(req.query.before) : '',
             };
-            const data = scene === 'ranch' ? readRanchLedger(id, query) : readFarmLedger(id, query);
+            const data = scene === 'ranch'
+                ? readRanchLedger(id, query)
+                : (scene === 'restaurant' ? readRestaurantLedger(id, query) : readFarmLedger(id, query));
             res.json({ ok: true, data });
         } catch (e: any) {
             handleApiError(res, e);

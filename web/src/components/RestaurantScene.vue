@@ -106,11 +106,11 @@ function formatRemain(ms: number) {
     </div>
 
     <!-- 餐厅主平面图：左侧出菜台 + 中央餐桌区 + 右侧员工与偷师 -->
-    <div class="grid gap-4 lg:grid-cols-[260px_1fr_240px]">
+    <div class="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,280px)_minmax(0,1fr)_minmax(0,240px)]">
       <!-- 出菜台（菜槽） -->
-      <div class="rounded-xl border border-amber-200/80 bg-white/80 p-3 dark:border-amber-900/40 dark:bg-gray-900/70">
-        <div class="mb-2 flex items-center justify-between text-xs font-semibold text-gray-700 dark:text-gray-200">
-          <span class="flex items-center gap-1">
+      <div class="min-w-0 rounded-xl border border-amber-200/80 bg-white/80 p-3 dark:border-amber-900/40 dark:bg-gray-900/70">
+        <div class="mb-2 flex items-center justify-between gap-2 text-xs font-semibold text-gray-700 dark:text-gray-200">
+          <span class="flex items-center gap-1 whitespace-nowrap">
             <div class="i-carbon-oven text-amber-600" />
             出菜台（{{ unlockedSlots.length }} 槽）
           </span>
@@ -118,16 +118,16 @@ function formatRemain(ms: number) {
             全补满
           </BaseButton>
         </div>
-        <div class="grid grid-cols-2 gap-2">
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-1">
           <div
             v-for="slot in unlockedSlots"
             :key="`${slot.kind}-${slot.slotId}`"
-            class="rounded-lg border p-2 text-xs transition"
+            class="min-w-0 rounded-lg border p-2.5 text-xs transition"
             :class="slot.remaining === 0 ? 'border-rose-300 bg-rose-50/70 dark:border-rose-800 dark:bg-rose-950/20' : 'border-amber-100 bg-amber-50/40 dark:border-gray-700 dark:bg-gray-800/60'"
           >
-            <div class="flex items-center justify-between font-medium text-gray-800 dark:text-gray-200">
-              <span>{{ slot.kind === 'main' ? '主菜' : '副菜' }}#{{ slot.slotId }}</span>
-              <span class="text-[11px] text-gray-500">{{ slot.dishId > 0 ? `#${slot.dishId}` : '空' }}</span>
+            <div class="flex items-center justify-between gap-2 font-medium text-gray-800 dark:text-gray-200">
+              <span class="shrink-0 whitespace-nowrap">{{ slot.kind === 'main' ? '主菜' : '副菜' }} #{{ slot.slotId }}</span>
+              <span class="truncate text-[11px] text-gray-500">{{ slot.dishId > 0 ? `#${slot.dishId}` : '空' }}</span>
             </div>
             <div class="mt-1 flex items-center justify-between text-[11px] text-gray-500">
               <span>{{ slot.remaining }}/{{ slot.capacity }}</span>
@@ -153,7 +153,7 @@ function formatRemain(ms: number) {
       </div>
 
       <!-- 用餐大厅（餐桌映射） -->
-      <div class="rounded-xl border border-amber-200/80 bg-white/80 p-3 dark:border-amber-900/40 dark:bg-gray-900/70">
+      <div class="min-w-0 rounded-xl border border-amber-200/80 bg-white/80 p-3 dark:border-amber-900/40 dark:bg-gray-900/70">
         <div class="mb-2 flex items-center justify-between text-xs font-semibold text-gray-700 dark:text-gray-200">
           <span class="flex items-center gap-1">
             <div class="i-carbon-cafe text-amber-600" />
@@ -208,7 +208,7 @@ function formatRemain(ms: number) {
       </div>
 
       <!-- 员工岗位与偷师状态 -->
-      <div class="rounded-xl border border-amber-200/80 bg-white/80 p-3 dark:border-amber-900/40 dark:bg-gray-900/70">
+      <div class="min-w-0 rounded-xl border border-amber-200/80 bg-white/80 p-3 dark:border-amber-900/40 dark:bg-gray-900/70">
         <div class="mb-2 flex items-center justify-between text-xs font-semibold text-gray-700 dark:text-gray-200">
           <span class="flex items-center gap-1">
             <div class="i-carbon-user-avatar text-amber-600" />

@@ -9,6 +9,7 @@ import RanchCansPanel from '@/components/ranch/RanchCansPanel.vue'
 import RanchMarketPanel from '@/components/ranch/RanchMarketPanel.vue'
 import RanchSceneHost from '@/components/ranch/RanchSceneHost.vue'
 import RanchShopPanel from '@/components/ranch/RanchShopPanel.vue'
+import RestaurantShopPanel from '@/components/RestaurantShopPanel.vue'
 import DecorationGoodsCard from '@/components/shop/DecorationGoodsCard.vue'
 import GameMallPanel from '@/components/shop/GameMallPanel.vue'
 import LimitedMallPanel from '@/components/shop/LimitedMallPanel.vue'
@@ -582,7 +583,7 @@ onMounted(() => {
     </div>
 
     <RanchSceneHost
-      v-else
+      v-else-if="scene === 'ranch'"
       :view="ranchView"
       :params="ranchParams"
       title="牧场商店"
@@ -610,6 +611,8 @@ onMounted(() => {
         <RanchMarketPanel v-else-if="activeView === 'market'" :state="state" @request="onRequest" />
       </template>
     </RanchSceneHost>
+
+    <RestaurantShopPanel v-else />
 
     <ConfirmModal
       :show="showConfirm"

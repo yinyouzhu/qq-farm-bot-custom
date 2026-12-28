@@ -14,12 +14,15 @@ interface FriendRestaurantSlot {
   slotType: number
   unlocked: boolean
   dishId: number
+  dishName?: string
   remaining: number
   capacity: number
 }
 
 interface FriendRestaurantDetail {
   hostGid: number
+  notCreated?: boolean
+  message?: string
   profile: {
     name: string
     level: number
@@ -30,8 +33,8 @@ interface FriendRestaurantDetail {
   slots: FriendRestaurantSlot[]
   trashes: Array<{ trashId: number, placerGid: number, itemId: number, count: number }>
   socialItems: Array<{ id: number, itemId: number, count: number, placerGid: number, expireAt: number }>
-  learners: Array<{ learnerGid: number, dispatchId: number, dishId: number, startAt: number, protectionEndAt: number }>
-  studyCandidates: Array<{ dishId: number, totalProficiency: number, proficiencyCap: number, expectedProficiency: number, planStudySec: number }>
+  learners: Array<{ learnerGid: number, dispatchId: number, dishId: number, dishName?: string, startAt: number, protectionEndAt: number }>
+  studyCandidates: Array<{ dishId: number, dishName?: string, totalProficiency: number, proficiencyCap: number, expectedProficiency: number, planStudySec: number }>
 }
 
 const { currentAccountId, currentAccount } = storeToRefs(useAccountStore())
@@ -219,6 +222,13 @@ async function runFriendAction(busyKey: string, action: string, payload: Record<
             </BaseButton>
           </div>
 
+          <div v-else-if="currentDetail?.notCreated" class="flex items-center justify-between gap-2 rounded bg-gray-100 px-3 py-3 text-xs text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+            <span>{{ currentDetail.message || '该好友尚未创建餐厅' }}</span>
+            <BaseButton size="sm" variant="ghost" @click="fetchFriendRestaurant(Number(friend.gid))">
+              重新检查
+            </BaseButton>
+          </div>
+
           <div v-else-if="currentDetail" class="space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="text-sm font-medium">
@@ -272,7 +282,7 @@ async function runFriendAction(busyKey: string, action: string, payload: Record<
                     <span>{{ slot.unlocked ? '已解锁' : '未解锁' }}</span>
                   </div>
                   <div class="mt-1 font-medium">
-                    {{ slot.dishId > 0 ? `菜品 #${slot.dishId}` : '空菜槽' }}
+                    {{ slot.dishId > 0 ? (slot.dishName || `菜品 #${slot.dishId}`) : '空菜槽' }}
                   </div>
                   <div v-if="slot.dishId > 0" class="mt-0.5 text-gray-400">
                     余量 {{ slot.remaining }} / {{ slot.capacity }}
@@ -293,7 +303,7 @@ async function runFriendAction(busyKey: string, action: string, payload: Record<
                 >
                   <div>
                     <div class="font-medium">
-                      菜品 #{{ cand.dishId }}
+                      {{ cand.dishName || `菜品 #${cand.dishId}` }}
                     </div>
                     <div class="text-gray-400">
                       熟练度 {{ cand.totalProficiency }} / {{ cand.proficiencyCap || '-' }} · 预计 +{{ cand.expectedProficiency }}

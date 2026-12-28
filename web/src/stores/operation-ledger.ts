@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import api from '@/api'
 import { useAccountStore } from '@/stores/account'
 
-export type OperationScene = 'farm' | 'ranch'
+export type OperationScene = 'farm' | 'ranch' | 'restaurant'
 
 export interface OperationItem {
   id: number

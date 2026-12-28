@@ -15,7 +15,7 @@ import {
 
 // 纯展示组件：拉取、切换场景、刷新都由页面统一调度。
 // 农作物与牧场同一结构：指标卡 → 动作筛选 → 按天分组的明细，口径由后端归一化。
-const props = defineProps<{ scene: 'farm' | 'ranch' }>()
+const props = defineProps<{ scene: 'farm' | 'ranch' | 'restaurant' }>()
 
 const store = useOperationLedgerStore()
 
@@ -48,17 +48,19 @@ const expandedGroups = ref(new Set<string>())
 
 const summary = computed(() => store.summary)
 const actions = computed(() => summary.value?.actions ?? [])
-const expLabel = computed(() => summary.value?.expLabel ?? (props.scene === 'ranch' ? '牧场经验' : '经验'))
-const currencyName = computed(() => summary.value?.currency?.name ?? (props.scene === 'ranch' ? '金券' : '金币'))
+const expLabel = computed(() => summary.value?.expLabel ?? (props.scene === 'ranch' ? '牧场经验' : (props.scene === 'restaurant' ? '餐厅经验' : '经验')))
+const currencyName = computed(() => summary.value?.currency?.name ?? (props.scene === 'ranch' ? '金券' : (props.scene === 'restaurant' ? '美食金币' : '金币')))
 const standardIds = computed(() => new Set(summary.value?.standardItemIds ?? []))
 const showSummary = computed(() => !!summary.value && (summary.value.total.times > 0 || !!store.op))
 
 const emptyText = computed(() => {
   if (store.op)
     return '所选动作在当前时间范围内没有记录。'
-  return props.scene === 'farm'
-    ? '暂无农作物流水，运行后买种子、种植、施肥、收获、出售会自动记录。'
-    : '暂无牧场流水，购买、添加罐头、投喂、生产、收获、出售会自动记录。'
+  if (props.scene === 'farm')
+    return '暂无农作物流水，运行后买种子、种植、施肥、收获、出售会自动记录。'
+  if (props.scene === 'restaurant')
+    return '暂无餐厅流水，运行后结算订单、商店购买、好友蹭饭等操作会自动记录。'
+  return '暂无牧场流水，购买、添加罐头、投喂、生产、收获、出售会自动记录。'
 })
 
 function signedGain(value: number) {
