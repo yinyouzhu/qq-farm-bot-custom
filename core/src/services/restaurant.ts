@@ -718,15 +718,21 @@ async function executeRecallCompletedStudies(studyDispatches: any): Promise<numb
     for (const record of records) {
         const dispatchId = toNum(record?.dispatch_id);
         if (dispatchId <= 0) continue;
+        // Already ended/settled records (end_reason > 0) do not need RecallStudy again.
+        if (toNum(record?.end_reason) > 0) continue;
         if (!(await isStudyCompleted(record, nowSec))) continue;
-        await rpc(
-            'gamepb.restaurantpb.RestaurantStudyService',
-            'RecallStudy',
-            'RestaurantRecallStudyRequest',
-            'RestaurantRecallStudyReply',
-            { dispatch_id: toLong(dispatchId) },
-        );
-        recalled += 1;
+        try {
+            await rpc(
+                'gamepb.restaurantpb.RestaurantStudyService',
+                'RecallStudy',
+                'RestaurantRecallStudyRequest',
+                'RestaurantRecallStudyReply',
+                { dispatch_id: toLong(dispatchId) },
+            );
+            recalled += 1;
+        } catch {
+            // Ignore single recall failure.
+        }
     }
     return recalled;
 }
@@ -1533,7 +1539,8 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                 }
             }
 
-            let remainingStudyRecords = Array.isArray(studyDispatches?.records) ? studyDispatches.records.length : 0;
+            let remainingStudyRecords = (Array.isArray(studyDispatches?.records) ? studyDispatches.records : [])
+                .filter((r: any) => toNum(r?.end_reason) === 0).length;
             if (auto.restaurant_pay_tuition === true && remainingStudyRecords > 0) {
                 try {
                     const paid = await executePayPendingTuitions(studyDispatches);

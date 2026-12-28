@@ -179,7 +179,9 @@ const readyOrderCount = computed(() => (snapshot.value?.openOrders || []).filter
 const trashCount = computed(() => (snapshot.value?.trashes || []).length)
 const socialItemCount = computed(() => (snapshot.value?.socialItems || []).length)
 const claimableWageCount = computed(() => (snapshot.value?.employeeState?.claimableWageIds || []).length)
-const completedStudyCount = computed(() => (snapshot.value?.studyDispatches || []).filter(d => d.completed).length)
+const activeStudyCount = computed(() => (snapshot.value?.studyDispatches || []).filter(d => d.endReason === 0 && !d.completed).length)
+const completedStudyCount = computed(() => (snapshot.value?.studyDispatches || []).filter(d => d.endReason === 0 && d.completed).length)
+const endedStudyCount = computed(() => (snapshot.value?.studyDispatches || []).filter(d => d.endReason > 0).length)
 
 const pendingTodos = computed(() => {
   const s = snapshot.value
@@ -394,13 +396,21 @@ onMounted(() => {
 
           <div class="ui-card metric-card min-h-[140px] flex flex-col justify-between rounded-lg p-4">
             <div class="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
-              <span>员工与日常</span>
+              <span>员工与偷师</span>
               <span>员工 {{ snapshot.staffs?.length || 0 }}/{{ snapshot.employerState?.maxStaffs || 0 }}</span>
             </div>
             <div class="my-2 flex items-baseline gap-3">
-              <div>
-                <span class="text-2xl font-bold text-gray-900 dark:text-gray-100">{{ snapshot.studyDispatches?.length || 0 }}</span>
-                <span class="ml-1 text-xs text-gray-400">项偷师派遣</span>
+              <div v-if="activeStudyCount > 0">
+                <span class="text-2xl font-bold text-blue-600 dark:text-blue-400">{{ activeStudyCount }}</span>
+                <span class="ml-1 text-xs text-gray-400">项正在偷师</span>
+              </div>
+              <div v-else-if="completedStudyCount > 0">
+                <span class="text-2xl font-bold text-emerald-600 dark:text-emerald-400">{{ completedStudyCount }}</span>
+                <span class="ml-1 text-xs text-gray-400">项偷师待召回</span>
+              </div>
+              <div v-else>
+                <span class="text-xl font-bold text-gray-900 dark:text-gray-100">空闲</span>
+                <span class="ml-1.5 text-xs text-gray-400">历史记录 {{ endedStudyCount }} 条</span>
               </div>
             </div>
             <div class="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
