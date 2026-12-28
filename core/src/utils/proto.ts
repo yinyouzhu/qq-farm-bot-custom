@@ -463,6 +463,8 @@ async function loadProto(): Promise<void> {
     types.ActivityMegaEventClaimAllRequest = root.lookupType('gamepb.activitypb.ActivityMegaEventClaimAllRequest');
     types.ActivityFriendRecallClaimRecallRewardRequest = root.lookupType('gamepb.activitypb.ActivityFriendRecallClaimRecallRewardRequest');
     types.ActivityFriendRecallClaimReturnGiftRequest = root.lookupType('gamepb.activitypb.ActivityFriendRecallClaimReturnGiftRequest');
+    types.ActivityNewbieOpenSigninClaimRequest = root.lookupType('gamepb.activitypb.ActivityNewbieOpenSigninClaimRequest');
+    types.ActivityNewbieOpenMonthCardGrantRequest = root.lookupType('gamepb.activitypb.ActivityNewbieOpenMonthCardGrantRequest');
     types.ActivityInviteGiftClaimAllRequest = root.lookupType('gamepb.activitypb.ActivityInviteGiftClaimAllRequest');
     types.ActivityInviteGiftClaimSelfRequest = root.lookupType('gamepb.activitypb.ActivityInviteGiftClaimSelfRequest');
     types.ActivityReportClaimRequest = root.lookupType('gamepb.activitypb.ActivityReportClaimRequest');

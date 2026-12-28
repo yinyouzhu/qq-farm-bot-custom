@@ -459,6 +459,7 @@ message ActivityData {
     WeatherActivityTasks weather_tasks = 117;
     WeatherResearchData weather_research = 118;
     ActivityBodyTask task = 124;
+    ActivityBodyNewbieOpen newbie_open = 123;
     ActivityBodyInviteFriend invite_friend = 125;
     ActivityBodyGlobalCount global_count = 126;
     ActivityBodyInviteGift invite_gift = 131;
@@ -979,6 +980,24 @@ message FriendRecallClaimRecallRewardReq {}
 
 message FriendRecallClaimReturnGiftReq {}
 
+message NewbieOpenSigninClaimReq {}
+
+message NewbieOpenMonthCardGrantReq {}
+
+message NewbieOpenSigninDay {
+    int64 day = 1;
+    int32 state = 2;
+    repeated corepb.Item rewards = 3;
+}
+
+message ActivityBodyNewbieOpen {
+    int32 view_type = 1;
+    int64 participate_end_at = 2;
+    int64 privilege_expire_at = 3;
+    repeated NewbieOpenSigninDay signin_days = 4;
+    bool month_card_granted = 5;
+}
+
 message TaskClaimReq {
     int64 task_id = 1;
 }
@@ -1102,6 +1121,18 @@ message ActivityFriendRecallClaimReturnGiftRequest {
     int64 activity_id = 1;
     int64 operate_type = 2;
     FriendRecallClaimReturnGiftReq friend_recall_claim_return_gift = 118;
+}
+
+message ActivityNewbieOpenSigninClaimRequest {
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    NewbieOpenSigninClaimReq newbie_open_signin_claim = 175;
+}
+
+message ActivityNewbieOpenMonthCardGrantRequest {
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    NewbieOpenMonthCardGrantReq newbie_open_month_card_grant = 176;
 }
 
 message ExchangeShopResult {

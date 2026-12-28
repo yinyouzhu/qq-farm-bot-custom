@@ -48,6 +48,13 @@ test('performActivityAutoRewards claims daily signin, task, and annual report re
                     {
                         activity: { activity_id: 610, type: 61, name: '故友重逢' },
                     },
+                    {
+                        activity: { activity_id: 3010, type: 301, name: '开业大吉-餐厅七日签到' },
+                        newbie_open: {
+                            signin_days: [{ day: 1, state: 2 }, { day: 2, state: 1 }],
+                            month_card_granted: false,
+                        },
+                    },
                 ],
             })).finish();
             return { body: Buffer.concat([Buffer.from(signinBuf), Buffer.from(restBuf)]) };
@@ -62,7 +69,7 @@ test('performActivityAutoRewards claims daily signin, task, and annual report re
 
     try {
         const count = await activityAutoRewards.performActivityAutoRewards(true);
-        assert.equal(count, 11);
+        assert.equal(count, 13);
         assert.deepEqual(ops, [
             { activityId: 301, operateType: 4 },
             { activityId: 222, operateType: 82 },
@@ -75,6 +82,8 @@ test('performActivityAutoRewards claims daily signin, task, and annual report re
             { activityId: 910, operateType: 21 },
             { activityId: 610, operateType: 19 },
             { activityId: 610, operateType: 20 },
+            { activityId: 3010, operateType: 77 },
+            { activityId: 3010, operateType: 78 },
         ]);
     } finally {
         network.sendMsgAsync = origSendMsgAsync;

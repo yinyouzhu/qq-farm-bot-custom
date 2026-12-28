@@ -14,6 +14,8 @@ const OP_DAILY_SIGNIN_CLAIM = 4;
 const OP_FRIEND_RECALL_CLAIM_RECALL_REWARD = 19;
 const OP_FRIEND_RECALL_CLAIM_RETURN_GIFT = 20;
 const OP_MEGA_EVENT_CLAIM_ALL = 21;
+const OP_NEWBIE_OPEN_SIGNIN_CLAIM = 77;
+const OP_NEWBIE_OPEN_MONTH_CARD_GRANT = 78;
 const OP_TASK_CLAIM = 82;
 const OP_TASK_TIER_CLAIM = 83;
 const OP_INVITE_FRIEND_TIER_CLAIM = 84;
@@ -240,6 +242,43 @@ async function performActivityAutoRewards(force: boolean = false): Promise<numbe
                         log('活动', `自动领取「${title}」年度报告奖励 #${rewardId}`, { module: 'task', event: DAILY_KEY, result: 'ok', activityId: actId, rewardId });
                     } catch {
                         // Ignore unclaimable report reward errors.
+                    }
+                }
+            }
+
+            // 4b. 开业大吉 / 餐厅七日签到（ActivityBodyNewbieOpen: 77=签到领奖, 78=领月卡特权）
+            if (actId > 0 && node?.newbie_open) {
+                const days = Array.isArray(node.newbie_open.signin_days) ? node.newbie_open.signin_days : [];
+                if (days.some((d: any) => toNum(d?.state) === 2)) {
+                    try {
+                        const opBody = types.ActivityNewbieOpenSigninClaimRequest.encode(
+                            types.ActivityNewbieOpenSigninClaimRequest.create({
+                                activity_id: actId,
+                                operate_type: OP_NEWBIE_OPEN_SIGNIN_CLAIM,
+                                newbie_open_signin_claim: {},
+                            }),
+                        ).finish();
+                        await network.sendMsgAsync('gamepb.activitypb.ActivityService', 'Operate', opBody);
+                        claimedCount += 1;
+                        log('活动', `自动领取「${title}」开业大吉签到奖励`, { module: 'task', event: DAILY_KEY, result: 'ok', activityId: actId });
+                    } catch {
+                        // Ignore unclaimable newbie open signin errors.
+                    }
+                }
+                if (node.newbie_open.month_card_granted === false) {
+                    try {
+                        const opBody = types.ActivityNewbieOpenMonthCardGrantRequest.encode(
+                            types.ActivityNewbieOpenMonthCardGrantRequest.create({
+                                activity_id: actId,
+                                operate_type: OP_NEWBIE_OPEN_MONTH_CARD_GRANT,
+                                newbie_open_month_card_grant: {},
+                            }),
+                        ).finish();
+                        await network.sendMsgAsync('gamepb.activitypb.ActivityService', 'Operate', opBody);
+                        claimedCount += 1;
+                        log('活动', `自动领取「${title}」开业大吉月卡特权`, { module: 'task', event: DAILY_KEY, result: 'ok', activityId: actId });
+                    } catch {
+                        // Ignore ineligible month card grant errors.
                     }
                 }
             }
