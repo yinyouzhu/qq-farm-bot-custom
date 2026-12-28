@@ -8,6 +8,7 @@ import RanchOverview from '@/components/ranch/RanchOverview.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
+import RestaurantView from '@/views/Restaurant.vue'
 import { useAccountStore } from '@/stores/account'
 import { useBagStore } from '@/stores/bag'
 import { useIllustratedStore } from '@/stores/illustrated'
@@ -27,6 +28,8 @@ const toastStore = useToastStore()
 const { scene } = storeToRefs(sceneStore)
 /** 牧场总览与农场的状态字段没有交集，整页按场景分流，不共用同一套卡片。 */
 const isRanchScene = computed(() => scene.value === 'ranch')
+const isRestaurantScene = computed(() => scene.value === 'restaurant')
+const isFarmScene = computed(() => scene.value === 'farm')
 
 const {
   status,
@@ -717,7 +720,7 @@ onMounted(async () => {
   statusStore.setRealtimeLogsEnabled(true)
   syncRealtimeAccount()
   // 牧场总览自己读快照与牧场日志，这里不拉农场 status / 背包 / 图鉴。
-  if (isRanchScene.value)
+  if (isRanchScene.value || isRestaurantScene.value)
     return
   await refresh()
   await refreshIllustratedLevels()
@@ -726,8 +729,8 @@ onMounted(async () => {
 
 // 场景切换时补一次对应侧的数据：牧场侧由 RanchOverview 在挂载时自行读取，
 // 但切回农场时该组件已卸载，需要在这里把农场数据重新拉起来。
-watch(isRanchScene, async (ranch) => {
-  if (ranch)
+watch(isFarmScene, async (farm) => {
+  if (!farm)
     return
   await refresh()
   await refreshIllustratedLevels()
@@ -742,6 +745,7 @@ useIntervalFn(updateCountdowns, 1000)
 
 <template>
   <RanchOverview v-if="isRanchScene" />
+  <RestaurantView v-else-if="isRestaurantScene" />
   <div v-else class="flex flex-col gap-4 sm:gap-5">
     <div class="grid grid-cols-1 shrink-0 gap-4 lg:grid-cols-3 sm:grid-cols-2">
       <div class="ui-card metric-card min-h-[150px] flex flex-col p-4">
