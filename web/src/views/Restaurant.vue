@@ -1583,7 +1583,7 @@ function markImageFailed(key: string) {
               </button>
             </div>
             <div class="overflow-hidden border border-gray-200 rounded-xl bg-white dark:border-gray-800 dark:bg-gray-900/60">
-              <div class="hidden border-b border-gray-200 bg-gray-50/80 px-4 py-2 text-xs text-gray-500 font-medium sm:grid sm:grid-cols-[140px_68px_82px_minmax(0,1fr)] sm:gap-3 dark:border-gray-800 dark:bg-gray-800/50 dark:text-gray-400">
+              <div class="hidden border-b border-gray-200 bg-gray-50/80 px-4 py-2 text-xs text-gray-500 font-medium sm:grid sm:grid-cols-[164px_68px_82px_minmax(0,1fr)] sm:gap-3 dark:border-gray-800 dark:bg-gray-800/50 dark:text-gray-400">
                 <span>时间</span>
                 <span>状态</span>
                 <span>分类</span>
@@ -1602,7 +1602,7 @@ function markImageFailed(key: string) {
                 <div
                   v-for="entry in filteredRestaurantLogs"
                   :key="entry.id || `${entry.ts}-${entry.msg}`"
-                  class="grid grid-cols-1 gap-2 px-4 py-2.5 text-xs transition-colors sm:grid-cols-[140px_68px_82px_minmax(0,1fr)] sm:items-start sm:gap-3 hover:bg-gray-50/70 dark:hover:bg-gray-800/40"
+                  class="grid grid-cols-1 gap-2 px-4 py-2.5 text-xs transition-colors sm:grid-cols-[164px_68px_82px_minmax(0,1fr)] sm:items-start sm:gap-3 hover:bg-gray-50/70 dark:hover:bg-gray-800/40"
                 >
                   <span class="select-none whitespace-nowrap pt-0.5 text-gray-400 font-mono">
                     {{ entry.time || '—' }}

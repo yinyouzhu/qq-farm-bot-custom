@@ -238,22 +238,25 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                         const mapped = model.mapRecipeOverview(overview, restLv).recipes;
                         const nowMs = Date.now();
                         for (const r of mapped) {
-                            if (r.status === 4 && (!r.researchEndAtMs || r.researchEndAtMs <= nowMs)) {
-                                await rpc('revealRecipe', { dish_id: r.recipeId }, true).catch(() => {});
-                                log('餐厅', `自动揭晓新菜谱「${r.name}」`, {
-                                    module: 'restaurant', event: 'restaurant_reveal', result: 'ok', recipeId: r.recipeId,
-                                });
+                            if (r.status === 4 && r.researchEndMs > 0 && r.researchEndMs <= nowMs) {
+                                await rpc('researchPopupViewed', { dish_id: r.recipeId }, true).catch(() => null);
                             }
                         }
-                        const researchingCount = mapped.filter((r: any) => r.status === 4 && r.researchEndAtMs > nowMs).length;
+                        const researchingCount = mapped.filter((r: any) => r.status === 4 && (!r.researchEndMs || r.researchEndMs > nowMs)).length;
                         if (researchingCount === 0) {
                             const researchable = mapped.filter((r: any) => r.status === 1);
                             if (researchable.length > 0) {
                                 const pick = researchable[0];
-                                await rpc('research', { dish_id: pick.recipeId }, true).catch(() => {});
-                                log('餐厅', `自动开始研发新菜谱「${pick.name}」`, {
-                                    module: 'restaurant', event: 'restaurant_research', result: 'ok', recipeId: pick.recipeId,
-                                });
+                                try {
+                                    await rpc('research', { dish_id: pick.recipeId }, true);
+                                    log('餐厅', `自动开始研发新菜谱「${pick.name}」`, {
+                                        module: 'restaurant', event: 'restaurant_research', result: 'ok', recipeId: pick.recipeId,
+                                    });
+                                } catch (err: any) {
+                                    log('餐厅', `自动研发菜谱「${pick.name}」失败，原因：${err?.message || err}`, {
+                                        module: 'restaurant', event: 'restaurant_research', result: 'error', recipeId: pick.recipeId,
+                                    });
+                                }
                             }
                         }
                         overview = await rpc('recipeAll').catch(() => overview);
