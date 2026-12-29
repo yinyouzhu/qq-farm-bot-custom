@@ -15,6 +15,8 @@ let starvedSince = 0;
 let lastRunDay = '';
 let lastStudySkipMsg = '';
 let lastStudySkipAt = 0;
+let lastReplaceErrMsg = '';
+let lastReplaceErrAt = 0;
 
 function logStudySkip(msg: string, result: 'skip' | 'error' = 'skip'): void {
     const now = Date.now();
@@ -22,6 +24,14 @@ function logStudySkip(msg: string, result: 'skip' | 'error' = 'skip'): void {
     lastStudySkipMsg = msg;
     lastStudySkipAt = now;
     log('餐厅', msg, { module: 'restaurant', event: 'restaurant_study_dispatch', result });
+}
+
+function logReplaceErr(msg: string): void {
+    const now = Date.now();
+    if (msg === lastReplaceErrMsg && now - lastReplaceErrAt < 10 * 60 * 1000) return;
+    lastReplaceErrMsg = msg;
+    lastReplaceErrAt = now;
+    log('餐厅', msg, { module: 'restaurant', event: 'restaurant_replace_dish', result: 'error' });
 }
 
 function todayKey(): string {
@@ -277,12 +287,16 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                             const currentRecipe = mastered.find((r: any) => r.recipeId === slot.dishId);
                             const currentProfit = currentRecipe ? currentRecipe.profit : -1;
                             if (slot.dishId <= 0 || best.profit > currentProfit) {
-                                await rpc('replaceDish', { slot_id: slot.slotId, dish_id: best.recipeId }, true).catch(() => {});
-                                usedIds.delete(slot.dishId);
-                                usedIds.add(best.recipeId);
-                                log('餐厅', `自动上架/替换菜槽 #${slot.slotId} 为「${best.name}」`, {
-                                    module: 'restaurant', event: 'restaurant_replace_dish', result: 'ok', slotId: slot.slotId, recipeId: best.recipeId,
-                                });
+                                try {
+                                    await rpc('replaceDish', { slot_id: slot.slotId, dish_id: best.recipeId }, true);
+                                    usedIds.delete(slot.dishId);
+                                    usedIds.add(best.recipeId);
+                                    log('餐厅', `自动上架/替换菜槽 #${slot.slotId} 为「${best.name}」`, {
+                                        module: 'restaurant', event: 'restaurant_replace_dish', result: 'ok', slotId: slot.slotId, recipeId: best.recipeId,
+                                    });
+                                } catch (err: any) {
+                                    logReplaceErr(`自动替换菜槽 #${slot.slotId} 为「${best.name}」失败，原因：${err?.message || err}`);
+                                }
                             }
                         }
                     }
@@ -696,10 +710,12 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                                 const trashIds = trashes.map((t: any) => toNum(t?.trash_id)).filter((id: number) => id > 0);
                                 if (trashIds.length > 0) {
                                     const hostLabel = friendNames.get(hostGid) || `好友 ${hostGid}`;
-                                    await inFriendRestaurant(hostGid, () => rpc('cleanTrash', { host_gid: hostGid, trash_ids: Buffer.alloc(0) }, true)).catch(() => {});
-                                    log('餐厅', `帮「${hostLabel}」清理餐厅垃圾 ${trashIds.length} 处`, {
-                                        module: 'restaurant', event: 'restaurant_friend_clean', result: 'ok', hostGid, count: trashIds.length,
-                                    });
+                                    try {
+                                        await inFriendRestaurant(hostGid, () => rpc('cleanTrash', { host_gid: hostGid, trash_ids: Buffer.alloc(0) }, true));
+                                        log('餐厅', `帮「${hostLabel}」清理餐厅垃圾 ${trashIds.length} 处`, {
+                                            module: 'restaurant', event: 'restaurant_friend_clean', result: 'ok', hostGid, count: trashIds.length,
+                                        });
+                                    } catch { /* ignore single friend clean failure */ }
                                 }
                             }
                             if (auto.restaurant_friend_mooch === true && friendRest?.social?.mooch_status?.can_mooch && types.RestaurantMoochDishRequest && types.RestaurantMoochDishReply) {
