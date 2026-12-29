@@ -1220,13 +1220,15 @@ function mapBattlePassActivity(reply: any): any {
         hasClaimable: !!g.has_claimable_reward,
         tiers: (g.tiers || []).map((t: any) => mapGrowthTier(t, unlocked || !!g.unlocked)).sort((a: any, b: any) => a.tierId - b.tierId),
     }));
-    let rawTiers = Array.isArray(fund.tiers) && fund.tiers.length
-        ? fund.tiers
-        : groups.flatMap((g: any) => g.tiers.map((t: any) => ({ ...t, raw: true })));
-    if (!Array.isArray(fund.tiers) || !fund.tiers.length) {
-        rawTiers = (fund.groups || []).flatMap((g: any) => (g.tiers || []).map((t: any) => mapGrowthTier(t, unlocked || !!g.unlocked)));
+    const groupUnlockedMap = new Map<number, boolean>();
+    for (const g of groups) {
+        groupUnlockedMap.set(g.groupId, !!g.unlocked);
     }
-    const tiers = (Array.isArray(fund.tiers) && fund.tiers.length ? fund.tiers.map((t: any) => mapGrowthTier(t, unlocked)) : rawTiers)
+    let rawTiers = Array.isArray(fund.tiers) && fund.tiers.length
+        ? fund.tiers.map((t: any) => mapGrowthTier(t, unlocked || !!groupUnlockedMap.get(num(t.group_id))))
+        : groups.flatMap((g: any) => g.tiers);
+    const tiers = rawTiers
+        .slice()
         .sort((a: any, b: any) => a.groupId - b.groupId || a.tierId - b.tierId);
     const claimableTierIds = Array.from(new Set(tiers.filter((t: any) => t.canClaim).map((t: any) => t.tierId)));
     const beginSec = num(head.begin_time);
@@ -1260,11 +1262,21 @@ function mapGrowthTier(t: any, unlocked = false): any {
     const state = num(t.state);
     const freeClaimed = !!t.free_claimed;
     const paidClaimed = !!t.paid_claimed;
-    const fullyClaimed = state === 3 || (freeClaimed && (paidClaimed || !unlocked));
-    const reached = !!t.reached || (state === 2 && !freeClaimed && !paidClaimed);
     const freeRewards = mapItemChanges(t.free_reward || []);
     const paidRewards = mapItemChanges(t.reward || []);
-    const canClaim = !fullyClaimed && (!!t.claimable || state === 2 || (reached && (!freeClaimed || (unlocked && !paidClaimed))));
+    const hasFreeReward = freeRewards.length > 0;
+    const hasPaidReward = paidRewards.length > 0;
+    const canClaimFree = hasFreeReward && !freeClaimed;
+    const canClaimPaid = unlocked && hasPaidReward && !paidClaimed;
+    const conditions = (t.conditions || []).map((c: any) => ({
+        type: str(c.type), current: num(c.current_value), target: num(c.target_value), reached: !!c.reached,
+    }));
+    const reached = !!t.reached
+        || state === 2
+        || state === 3
+        || (conditions.length > 0 && conditions.every((c: any) => c.reached));
+    const fullyClaimed = state === 3 || (reached && !canClaimFree && !canClaimPaid && (freeClaimed || paidClaimed));
+    const canClaim = state !== 3 && reached && (canClaimFree || canClaimPaid);
     return {
         tierId: num(t.tier_id),
         groupId,
@@ -1272,14 +1284,13 @@ function mapGrowthTier(t: any, unlocked = false): any {
         reached,
         freeClaimed,
         paidClaimed,
+        fullyClaimed,
         freeRewards,
         paidRewards,
         reward: paidRewards,
         claimable: canClaim,
         canClaim,
-        conditions: (t.conditions || []).map((c: any) => ({
-            type: str(c.type), current: num(c.current_value), target: num(c.target_value), reached: !!c.reached,
-        })),
+        conditions,
     };
 }
 

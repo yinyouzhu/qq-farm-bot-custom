@@ -3,6 +3,7 @@ import { storeToRefs } from 'pinia'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseInput from '@/components/ui/BaseInput.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import catalogData from '@/data/restaurantCatalog.json'
 import { getPlatformLabel, useAccountStore } from '@/stores/account'
@@ -249,38 +250,41 @@ async function refreshLogs() {
 }
 
 function logStatusMeta(entry: RuntimeLogEntry) {
-  if (entry.level === 'error' || /失败|报错|异常|错误/.test(entry.msg))
-    return { kind: 'error', label: '失败' }
-  if (entry.level === 'warn')
-    return { kind: 'warn', label: '提示' }
-  return { kind: 'ok', label: '成功' }
+  const res = entry.meta?.result
+  if (res === 'error' || entry.level === 'error' || /失败|报错|异常|错误/.test(entry.msg))
+    return { kind: 'error', text: '失败', cls: 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300' }
+  if (res === 'skip' || entry.level === 'warn')
+    return { kind: 'warn', text: '未派出', cls: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300' }
+  return { kind: 'ok', text: '完成', cls: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' }
 }
 
 function logCategoryMeta(entry: RuntimeLogEntry) {
-  const text = `${entry.event || ''} ${entry.msg || ''}`
-  if (logStatusMeta(entry).kind === 'error')
-    return { key: 'error' as const, label: '失败告警' }
-  if (/分享|签到|开业|爆单|任务|工资|奖励|礼盒|雇佣奖励|claim|reward|share|task|salary/i.test(text))
-    return { key: 'reward' as const, label: '奖励领取' }
-  if (/补菜|补货|出菜|结算|订单|菜品|研发|试做|上架|dish|recipe|order|restock|menu/i.test(text))
-    return { key: 'dish' as const, label: '经营菜品' }
-  if (/偷师|派遣|召回|员工|厨师|服务员|换岗|雇佣|staff|study|hire/i.test(text))
-    return { key: 'staff' as const, label: '员工偷师' }
-  if (/好友|蹭饭|打扫|垃圾|捣乱|访问|friend|visit|trash|social|mooch/i.test(text))
-    return { key: 'social' as const, label: '好友互动' }
-  return { key: 'dish' as const, label: '经营菜品' }
+  const evt = String(entry.meta?.event || entry.event || '')
+  const msg = String(entry.msg || '')
+  if (['restaurant_task', 'restaurant_task_claim', 'restaurant_growth_fund', 'restaurant_battle_pass_claim', 'restaurant_activity_claim', 'restaurant_daily_share', 'restaurant_claim_wage', 'restaurant_claim_employment_reward'].includes(evt) || /分享|签到|开业|爆单|任务|工资|奖励|礼盒|免费礼包/.test(msg))
+    return { key: 'reward' as const, text: '奖励领取', cls: 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300' }
+  if (['restaurant_study_dispatch', 'restaurant_study_recall', 'restaurant_pay_tuition', 'restaurant_evict_learner', 'restaurant_hire_staff', 'restaurant_hire', 'restaurant_change_staff_job', 'restaurant_trust_check_decide', 'restaurant_trust_check_start'].includes(evt) || /偷师|派遣|召回|员工|厨师|服务员|换岗|雇佣/.test(msg))
+    return { key: 'staff' as const, text: '员工偷师', cls: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300' }
+  if (evt.startsWith('restaurant_friend_') || evt === 'restaurant_expose_learner' || evt === 'restaurant_clean' || /好友|蹭饭|打扫|垃圾|捣乱/.test(msg))
+    return { key: 'social' as const, text: '好友互动', cls: 'bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300' }
+  if (['restaurant_process_orders', 'restaurant_processOrders', 'restaurant_place_orders', 'restaurant_restock', 'restaurant_research', 'restaurant_reveal_recipe', 'restaurant_revealRecipe', 'restaurant_reveal', 'restaurant_replace_dish', 'restaurant_replaceDish', 'restaurant_trial_recipe', 'restaurant_trial'].includes(evt) || /补菜|补货|出菜|结算|订单|菜品|研发|试做|上架/.test(msg))
+    return { key: 'dish' as const, text: '经营菜品', cls: 'bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300' }
+  return { key: 'dish' as const, text: '系统', cls: 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300' }
 }
 
 function splitLogDetail(entry: RuntimeLogEntry) {
   const raw = String(entry.msg || '').trim()
+  const idx = raw.indexOf('，原因：')
+  if (idx !== -1)
+    return { main: raw.slice(0, idx), reason: raw.slice(idx + 4) }
   const match = raw.match(/^(.*?)(?:[（(]\s*(?:原因|error|err)[:：]\s*([^）)]+)[）)]|\s*[|｜]\s*(?:原因|error|err)[:：]\s*(.+))$/i)
   if (match) {
     return {
-      title: match[1]?.trim() || raw,
+      main: match[1]?.trim() || raw,
       reason: (match[2] || match[3] || '').trim(),
     }
   }
-  return { title: raw, reason: '' }
+  return { main: raw, reason: '' }
 }
 
 const restaurantLogs = computed<RuntimeLogEntry[]>(() => {
@@ -448,10 +452,10 @@ function research(recipe: any) {
     return
   void act('research', { recipeId: recipe.recipeId })
 }
-function claimTask(task: any) {
+function claimTask(task: any, doShared = false) {
   if (!task?.canClaim)
     return
-  void act('claimTask', { taskId: task.taskId })
+  void act('claimTask', { taskId: task.taskId, doShared })
 }
 function claimOpeningTask(task: any) {
   if (!task?.canClaim)
@@ -866,7 +870,7 @@ function markImageFailed(key: string) {
 
           <!-- 餐厅任务 -->
           <section class="rest-card">
-            <h3 class="rest-card__title">成长任务 <small>{{ tasksGrowth.length }} 项</small></h3>
+            <h3 class="rest-card__title">成长任务 <small>{{ tasksGrowth.filter((t: any) => t.isClaimed || t.completed).length }}/{{ tasksGrowth.length }} 项</small></h3>
             <div v-if="state.taskError" class="rest-inline-error">任务读取失败：{{ state.taskError }}</div>
             <div v-else-if="!tasksGrowth.length" class="rest-empty">暂无成长任务</div>
             <div v-else class="task-list">
@@ -875,7 +879,7 @@ function markImageFailed(key: string) {
                   <b>{{ task.desc }}</b>
                   <div class="task-row__progress">
                     <div class="decor-progress__bar"><div :style="{ width: `${Math.min(100, task.target ? task.progress / task.target * 100 : 0)}%` }" /></div>
-                    <span>{{ task.progress }}/{{ task.target }}</span>
+                    <span>{{ task.progress }}/{{ task.target }}（{{ Math.min(100, task.target ? Math.round(task.progress / task.target * 100) : 0) }}%）</span>
                   </div>
                 </div>
                 <div class="task-row__rewards">
@@ -884,26 +888,32 @@ function markImageFailed(key: string) {
                     {{ r.name }}×{{ r.amount }}
                   </span>
                 </div>
-                <BaseButton variant="primary" size="sm" v-if="task.canClaim" :loading="busy" @click="claimTask(task)">领取</BaseButton>
+                <div v-if="task.canClaim" class="flex flex-wrap items-center gap-1.5">
+                  <BaseButton v-if="task.shareMultiple > 1" variant="primary" size="sm" :loading="busy" @click="claimTask(task, true)">分享×{{ task.shareMultiple }}领取</BaseButton>
+                  <BaseButton :variant="task.shareMultiple > 1 ? 'secondary' : 'primary'" size="sm" :loading="busy" @click="claimTask(task, false)">领取</BaseButton>
+                </div>
                 <span v-else-if="task.isClaimed" class="rest-tag rest-tag--muted">已领取</span>
                 <span v-else class="rest-tag rest-tag--muted">{{ task.completed ? '待领取' : '进行中' }}</span>
               </div>
             </div>
             <template v-if="tasksDaily.length">
-              <h3 class="rest-card__title rest-card__title--sub">每日任务</h3>
+              <h3 class="rest-card__title rest-card__title--sub">每日任务 <small>{{ tasksDaily.filter((t: any) => t.isClaimed || t.completed).length }}/{{ tasksDaily.length }} 项</small></h3>
               <div class="task-list">
                 <div v-for="task in tasksDaily" :key="task.taskId" class="task-row">
                   <div class="task-row__main">
                     <b>{{ task.desc }}</b>
                     <div class="task-row__progress">
                       <div class="decor-progress__bar"><div :style="{ width: `${Math.min(100, task.target ? task.progress / task.target * 100 : 0)}%` }" /></div>
-                      <span>{{ task.progress }}/{{ task.target }}</span>
+                      <span>{{ task.progress }}/{{ task.target }}（{{ Math.min(100, task.target ? Math.round(task.progress / task.target * 100) : 0) }}%）</span>
                     </div>
                   </div>
                   <div class="task-row__rewards">
                     <span v-for="r in task.rewards" :key="r.itemId" class="reward-chip">{{ r.name }}×{{ r.amount }}</span>
                   </div>
-                  <BaseButton variant="primary" size="sm" v-if="task.canClaim" :loading="busy" @click="claimTask(task)">领取</BaseButton>
+                  <div v-if="task.canClaim" class="flex flex-wrap items-center gap-1.5">
+                    <BaseButton v-if="task.shareMultiple > 1" variant="primary" size="sm" :loading="busy" @click="claimTask(task, true)">分享×{{ task.shareMultiple }}领取</BaseButton>
+                    <BaseButton :variant="task.shareMultiple > 1 ? 'secondary' : 'primary'" size="sm" :loading="busy" @click="claimTask(task, false)">领取</BaseButton>
+                  </div>
                   <span v-else-if="task.isClaimed" class="rest-tag rest-tag--muted">已领取</span>
                   <span v-else class="rest-tag rest-tag--muted">{{ task.completed ? '待领取' : '进行中' }}</span>
                 </div>
@@ -1310,11 +1320,12 @@ function markImageFailed(key: string) {
             <div class="rest-muted-text">当前积分 {{ fmt(battlePass.score) }}{{ battlePass.scoreItemName ? ` · 积分道具：${battlePass.scoreItemName}` : '' }}{{ battlePass.unlocked ? ' · 已解锁进阶奖励' : ' · 进阶奖励未解锁' }}</div>
             <div v-if="!battlePass.tiers.length" class="rest-empty">暂无可展示的爆单计划奖励</div>
             <div v-else class="bp-tier-grid">
-              <div v-for="tier in battlePass.tiers" :key="`${tier.groupId}:${tier.tierId}`" class="bp-tier" :class="{ 'bp-tier--ready': tier.canClaim, 'bp-tier--claimed': tier.freeClaimed && (tier.paidClaimed || !battlePass.unlocked) }">
+              <div v-for="tier in battlePass.tiers" :key="`${tier.groupId}:${tier.tierId}`" class="bp-tier" :class="{ 'bp-tier--ready': tier.canClaim, 'bp-tier--claimed': tier.fullyClaimed || (tier.freeClaimed && (tier.paidClaimed || !battlePass.unlocked)) }">
                 <div class="bp-tier__head">
                   <b>Lv.{{ tier.tierId }}</b>
                   <span v-if="tier.canClaim" class="rest-tag rest-tag--warn">可领取</span>
-                  <span v-else-if="tier.freeClaimed || tier.paidClaimed" class="rest-tag rest-tag--muted">已领取</span>
+                  <span v-else-if="tier.fullyClaimed || tier.freeClaimed || tier.paidClaimed" class="rest-tag rest-tag--muted">已领取</span>
+                  <span v-else-if="tier.reached && !battlePass.unlocked && !tier.freeRewards.length" class="rest-tag rest-tag--muted">需解锁进阶</span>
                   <span v-else class="rest-tag rest-tag--muted">未达成</span>
                 </div>
                 <div class="bp-tier__row">
@@ -1538,69 +1549,99 @@ function markImageFailed(key: string) {
 
         <!-- 日志 -->
         <template v-else-if="section === 'logs'">
-          <section class="rest-card">
-            <div class="rest-card__head">
-              <div>
-                <h3 class="rest-card__title">餐厅日志 <small>{{ filteredRestaurantLogs.length }} / {{ restaurantLogs.length }} 条</small></h3>
-                <p class="rest-muted-text">展示当前账号的餐厅自动化执行、奖励领取、员工偷师与好友互动记录</p>
+          <div class="ui-card-elevated rounded-xl p-3 sm:p-4">
+            <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 class="flex items-center gap-2 text-base font-semibold text-gray-900 dark:text-gray-100">
+                <div class="i-carbon-document text-gray-500" />
+                <span>餐厅日志</span>
+                <span class="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-500 font-normal dark:bg-gray-800 dark:text-gray-400">
+                  {{ filteredRestaurantLogs.length }} / {{ restaurantLogs.length }} 条
+                </span>
+              </h3>
+              <div class="flex flex-wrap items-center gap-2">
+                <BaseInput
+                  v-model="logKeyword"
+                  placeholder="搜索日志或错误码..."
+                  class="w-44 sm:w-56"
+                />
+                <BaseButton variant="secondary" size="sm" :loading="logRefreshing" :disabled="logRefreshing" @click="refreshLogs">
+                  <div class="i-carbon-renew mr-1" />
+                  刷新
+                </BaseButton>
               </div>
-              <BaseButton variant="secondary" size="sm" :loading="logRefreshing" @click="refreshLogs">刷新日志</BaseButton>
             </div>
-
-            <div class="log-toolbar">
-              <div class="log-pills">
-                <button
-                  v-for="cat in LOG_CATEGORIES"
-                  :key="cat.key"
-                  type="button"
-                  class="pill-btn"
-                  :class="{ 'is-active': logCategory === cat.key }"
-                  @click="logCategory = cat.key"
-                >
-                  {{ cat.label }}
-                </button>
-              </div>
-              <input
-                v-model="logKeyword"
-                type="search"
-                class="log-search"
-                placeholder="搜索日志或错误码..."
+            <div class="mb-3 inline-flex flex-wrap items-center gap-1 rounded-lg bg-gray-100 p-1 dark:bg-gray-800/80">
+              <button
+                v-for="cat in LOG_CATEGORIES"
+                :key="cat.key"
+                type="button"
+                class="rounded-md px-2.5 py-1 text-xs transition"
+                :class="logCategory === cat.key ? 'bg-gray-900 text-white font-medium shadow-sm dark:bg-white dark:text-gray-900' : 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white'"
+                @click="logCategory = cat.key"
               >
+                {{ cat.label }}
+              </button>
             </div>
-
-            <div v-if="!filteredRestaurantLogs.length" class="rest-empty">
-              {{ restaurantLogs.length ? '当前筛选条件下暂无匹配日志' : '暂无餐厅日志，开启自动执行或触发操作后会在此显示' }}
+            <div class="overflow-hidden border border-gray-200 rounded-xl bg-white dark:border-gray-800 dark:bg-gray-900/60">
+              <div class="hidden border-b border-gray-200 bg-gray-50/80 px-4 py-2 text-xs text-gray-500 font-medium sm:grid sm:grid-cols-[140px_68px_82px_minmax(0,1fr)] sm:gap-3 dark:border-gray-800 dark:bg-gray-800/50 dark:text-gray-400">
+                <span>时间</span>
+                <span>状态</span>
+                <span>分类</span>
+                <span>日志详情</span>
+              </div>
+              <div class="max-h-[540px] min-h-[220px] divide-y divide-gray-100 overflow-y-auto dark:divide-gray-800/80">
+                <div v-if="!filteredRestaurantLogs.length" class="py-12 text-center">
+                  <div class="i-carbon-document-blank mx-auto mb-3 text-3xl text-gray-300" />
+                  <div class="text-sm text-gray-500 dark:text-gray-400">
+                    {{ restaurantLogs.length ? '当前筛选条件下暂无匹配日志' : '暂无餐厅日志' }}
+                  </div>
+                  <div class="mt-1 text-xs text-gray-400">
+                    {{ restaurantLogs.length ? '尝试切换分类或清空关键词筛选。' : '开启餐厅自动化或执行操作后，会在这里追加记录。' }}
+                  </div>
+                </div>
+                <div
+                  v-for="entry in filteredRestaurantLogs"
+                  :key="entry.id || `${entry.ts}-${entry.msg}`"
+                  class="grid grid-cols-1 gap-2 px-4 py-2.5 text-xs transition-colors sm:grid-cols-[140px_68px_82px_minmax(0,1fr)] sm:items-start sm:gap-3 hover:bg-gray-50/70 dark:hover:bg-gray-800/40"
+                >
+                  <span class="select-none whitespace-nowrap pt-0.5 text-gray-400 font-mono">
+                    {{ entry.time || '—' }}
+                  </span>
+                  <div>
+                    <span
+                      class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
+                      :class="logStatusMeta(entry).cls"
+                    >
+                      {{ logStatusMeta(entry).text }}
+                    </span>
+                  </div>
+                  <div>
+                    <span
+                      class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
+                      :class="logCategoryMeta(entry).cls"
+                    >
+                      {{ logCategoryMeta(entry).text }}
+                    </span>
+                  </div>
+                  <div class="min-w-0 space-y-1.5">
+                    <div
+                      class="break-words leading-5 font-medium"
+                      :class="logStatusMeta(entry).kind === 'error' ? 'text-rose-600 dark:text-rose-400' : 'text-gray-800 dark:text-gray-200'"
+                    >
+                      {{ splitLogDetail(entry).main }}
+                    </div>
+                    <div
+                      v-if="splitLogDetail(entry).reason"
+                      class="inline-flex max-w-full items-center gap-1.5 border border-gray-200 rounded-md bg-gray-50 px-2.5 py-1 text-[11px] text-gray-500 font-mono dark:border-gray-700 dark:bg-gray-800/70 dark:text-gray-400"
+                    >
+                      <div class="i-carbon-tag shrink-0 text-gray-400" />
+                      <span class="break-all">{{ splitLogDetail(entry).reason }}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
-            <div v-else class="log-table-wrap">
-              <table class="log-table">
-                <thead>
-                  <tr>
-                    <th class="log-col-time">时间</th>
-                    <th class="log-col-status">状态</th>
-                    <th class="log-col-cat">分类</th>
-                    <th>日志详情</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="entry in filteredRestaurantLogs" :key="entry.id || `${entry.ts}-${entry.msg}`">
-                    <td class="log-col-time">{{ entry.time || '—' }}</td>
-                    <td class="log-col-status">
-                      <span class="log-badge" :class="`log-badge--${logStatusMeta(entry).kind}`">
-                        {{ logStatusMeta(entry).label }}
-                      </span>
-                    </td>
-                    <td class="log-col-cat">
-                      <span class="rest-tag rest-tag--muted">{{ logCategoryMeta(entry).label }}</span>
-                    </td>
-                    <td class="log-col-detail">
-                      <div class="log-msg">{{ splitLogDetail(entry).title }}</div>
-                      <div v-if="splitLogDetail(entry).reason" class="log-reason">原因：{{ splitLogDetail(entry).reason }}</div>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
+          </div>
         </template>
       </template>
 

@@ -12,6 +12,16 @@ const DEFAULT_CHECK_SECONDS = 300;
 let nextCheckAt = 0;
 let starvedSince = 0;
 let lastRunDay = '';
+let lastStudySkipMsg = '';
+let lastStudySkipAt = 0;
+
+function logStudySkip(msg: string, result: 'skip' | 'error' = 'skip'): void {
+    const now = Date.now();
+    if (msg === lastStudySkipMsg && now - lastStudySkipAt < 10 * 60 * 1000) return;
+    lastStudySkipMsg = msg;
+    lastStudySkipAt = now;
+    log('餐厅', msg, { module: 'restaurant', event: 'restaurant_study_dispatch', result });
+}
 
 function todayKey(): string {
     const d = new Date(Date.now() + 8 * 3600 * 1000);
@@ -112,8 +122,10 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                             module: 'restaurant', event: 'restaurant_process_orders', result: 'ok', count: readyIds.length,
                         });
                     }
-                } catch {
-                    // Ignore order settlement error.
+                } catch (err: any) {
+                    log('餐厅', `自动结算订单失败，原因：${err?.message || err}`, {
+                        module: 'restaurant', event: 'restaurant_process_orders', result: 'error',
+                    });
                 }
             }
 
@@ -123,13 +135,16 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                     const slots = model.mapSlots(restaurant?.dish_slots);
                     const needRestock = slots.filter((s: any) => s.active && s.dishId > 0 && s.maxStock > 0 && s.stock < s.maxStock);
                     if (needRestock.length > 0) {
+                        const dishList = needRestock.map((s: any) => s.dishName || model.dishName(s.dishId)).filter(Boolean).join('、');
                         await rpc('restock', { all: {} }, true);
-                        log('餐厅', `自动一键补货 ${needRestock.length} 个菜品槽位`, {
+                        log('餐厅', `自动一键补货 ${needRestock.length} 个菜槽${dishList ? `（${dishList}）` : ''}`, {
                             module: 'restaurant', event: 'restaurant_restock', result: 'ok', count: needRestock.length,
                         });
                     }
-                } catch {
-                    // Ignore restock error.
+                } catch (err: any) {
+                    log('餐厅', `自动补货失败，原因：${err?.message || err}`, {
+                        module: 'restaurant', event: 'restaurant_restock', result: 'error',
+                    });
                 }
             }
 
@@ -144,8 +159,10 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                             module: 'restaurant', event: 'restaurant_clean_trash', result: 'ok', count: trashIds.length,
                         });
                     }
-                } catch {
-                    // Ignore trash clean error.
+                } catch (err: any) {
+                    log('餐厅', `自动清理垃圾失败，原因：${err?.message || err}`, {
+                        module: 'restaurant', event: 'restaurant_clean_trash', result: 'error',
+                    });
                 }
             }
 
@@ -255,6 +272,11 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
             }
 
             // 6. 自动召回与派遣偷师
+            const friendNames = new Map<number, string>();
+            for (const f of model.mapFriends()) {
+                const g = toNum(f?.gid);
+                if (g > 0 && f?.name) friendNames.set(g, String(f.name));
+            }
             if (auto.restaurant_study_recall === true || auto.restaurant_study_dispatch === true) {
                 try {
                     const dispatchesReply = await rpc('studyDispatches').catch(() => null);
@@ -263,11 +285,15 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                     for (const d of dispatches) {
                         if (d.endReason === 0) activeCount += 1;
                         if (auto.restaurant_study_recall === true && d.canRecall) {
-                            await rpc('recallStudy', { dispatch_id: d.dispatchId }, true).catch(() => {});
-                            activeCount = Math.max(0, activeCount - 1);
-                            log('餐厅', `自动召回偷师「${d.dish?.name || `#${d.recipeId}`}」`, {
-                                module: 'restaurant', event: 'restaurant_study_recall', result: 'ok', dispatchId: d.dispatchId,
-                            });
+                            const rRep = await rpc('recallStudy', { dispatch_id: d.dispatchId }, true).catch(() => null);
+                            if (rRep) {
+                                activeCount = Math.max(0, activeCount - 1);
+                                const gained = toNum(rRep?.gain_result?.gained_proficiency) || toNum(d.pendingProficiency);
+                                const hostLabel = friendNames.get(toNum(d.hostGid)) || d.hostName || `好友 ${d.hostGid}`;
+                                log('餐厅', `自动召回偷师「${d.dish?.name || model.dishName(d.recipeId)}」（${hostLabel}，熟练度 +${gained}）`, {
+                                    module: 'restaurant', event: 'restaurant_study_recall', result: 'ok', dispatchId: d.dispatchId,
+                                });
+                            }
                         }
                     }
                     if (auto.restaurant_study_dispatch === true && activeCount < 4) {
@@ -276,12 +302,19 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                             const allRes = await getAllFriends(false, 'normal');
                             for (const f of (Array.isArray(allRes?.game_friends) ? allRes.game_friends : [])) {
                                 const g = toNum(f?.gid);
-                                if (g > 0 && g !== selfGid) gidSet.add(g);
+                                if (g > 0 && g !== selfGid) {
+                                    gidSet.add(g);
+                                    const fname = String(f?.name || f?.remark || f?.nick || '').trim();
+                                    if (fname && !friendNames.has(g)) friendNames.set(g, fname);
+                                }
                             }
                         } catch { /* ignore */ }
-                        const candidates: Array<{ hostGid: number; dishId: number; gain: number }> = [];
+                        const candidates: Array<{ hostGid: number; dishId: number; level: number; gain: number }> = [];
+                        let scannedFriends = 0;
+                        let lastErr = '';
                         for (const hostGid of gidSet) {
                             if (options.canContinue && !options.canContinue()) break;
+                            scannedFriends += 1;
                             try {
                                 const list = await inFriendRestaurant(hostGid, async () => {
                                     const rep = await rpc('studyCandidates', { host_gid: hostGid, host_type: 0 });
@@ -289,46 +322,89 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                                 });
                                 for (const c of list) {
                                     if (c.recipeId > 0 && (c.proficiencyCap <= 0 || c.totalProficiency < c.proficiencyCap)) {
-                                        candidates.push({ hostGid, dishId: c.recipeId, gain: c.expectedProficiency });
+                                        const info = model.dishInfo(c.recipeId);
+                                        candidates.push({ hostGid, dishId: c.recipeId, level: toNum(info?.unlockLevel), gain: c.expectedProficiency });
                                     }
                                 }
-                            } catch {
-                                // Skip unreachable/cooldown friends.
+                            } catch (err: any) {
+                                lastErr = String(err?.message || err || '');
                             }
                         }
-                        candidates.sort((a, b) => (b.gain > 0 ? 1 : 0) - (a.gain > 0 ? 1 : 0) || b.dishId - a.dishId);
+                        candidates.sort((a, b) => (b.level - a.level) || (b.gain > 0 ? 1 : 0) - (a.gain > 0 ? 1 : 0) || b.dishId - a.dishId);
+                        let dispatched = 0;
                         for (const item of candidates) {
                             if (activeCount >= 4) break;
                             try {
                                 await inFriendRestaurant(item.hostGid, () => rpc('dispatchStudy', { host_gid: item.hostGid, dish_id: item.dishId, host_type: 0 }, true));
                                 activeCount += 1;
-                                log('餐厅', `自动派遣前往好友 ${item.hostGid} 偷师菜品 #${item.dishId}`, {
+                                dispatched += 1;
+                                lastStudySkipMsg = '';
+                                const hostLabel = friendNames.get(item.hostGid) || `好友 ${item.hostGid}`;
+                                const dishLabel = model.dishName(item.dishId);
+                                log('餐厅', `自动派遣前往「${hostLabel}」偷师「${dishLabel}」（Lv.${item.level || 1}，扫描 ${scannedFriends} 位好友，候选 ${candidates.length} 项）`, {
                                     module: 'restaurant', event: 'restaurant_study_dispatch', result: 'ok', hostGid: item.hostGid, dishId: item.dishId,
                                 });
-                            } catch {
-                                // Ignore single dispatch failure.
+                            } catch (err: any) {
+                                lastErr = String(err?.message || err || '');
                             }
                         }
+                        if (dispatched === 0 && activeCount === 0) {
+                            logStudySkip(
+                                `自动偷师未派出：扫描 ${scannedFriends} 位好友（可学候选 ${candidates.length} 项）${lastErr ? `，原因：${lastErr}` : ''}`,
+                                lastErr ? 'error' : 'skip',
+                            );
+                        }
                     }
-                } catch {
-                    // Ignore study automation error.
+                } catch (err: any) {
+                    log('餐厅', `自动偷师执行异常，原因：${err?.message || err}`, {
+                        module: 'restaurant', event: 'restaurant_study_dispatch', result: 'error',
+                    });
                 }
             }
 
-            // 7. 自动领取餐厅任务与活动（开业大吉 / 爆单计划）
+            // 7. 自动领取餐厅任务、分享翻倍、商城免费礼包与活动（开业大吉 / 爆单计划）
             if (auto.restaurant_task === true) {
                 try {
                     const taskReply = await rpc('tasks', { global_scene_id: 3 }).catch(() => null);
                     const tasks = model.mapTasks(taskReply);
                     const claimable = tasks.filter((t: any) => t.canClaim);
                     for (const t of claimable) {
-                        await rpc('claimTask', { id: t.taskId, is_share: false }, true).catch(() => {});
-                        log('餐厅', `自动领取餐厅任务「${t.desc}」`, {
-                            module: 'restaurant', event: 'restaurant_claim_task', result: 'ok', taskId: t.taskId,
+                        const canShareDouble = toNum(t.shareMultiple) > 1;
+                        const cRep = await rpc('claimTask', { id: t.taskId, do_shared: canShareDouble }, true).catch((err: any) => {
+                            log('餐厅', `自动领取${t.groupName}「${t.desc}」失败，原因：${err?.message || err}`, {
+                                module: 'restaurant', event: 'restaurant_task', result: 'error', taskId: t.taskId,
+                            });
+                            return null;
+                        });
+                        if (!cRep) continue;
+                        const got = model.mapItemChanges(cRep?.items || t.rewards || []);
+                        const gotText = got.map((r: any) => `${r.name}×${r.amount}`).join('、');
+                        log('餐厅', `自动领取${t.groupName}「${t.desc}」${canShareDouble ? `（分享翻倍 ×${t.shareMultiple}）` : ''}${gotText ? `：${gotText}` : ''}`, {
+                            module: 'restaurant', event: canShareDouble ? 'restaurant_daily_share' : 'restaurant_task', result: 'ok', taskId: t.taskId,
                         });
                     }
-                } catch {
-                    // Ignore task claim error.
+                    // 餐厅商城每日免费礼包（8=礼包商城, 9=特惠商城）
+                    for (const slotType of [8, 9]) {
+                        const mRep = await rpc('mallList', { slot_type: slotType, is_manual_open: true, global_scene_id: 3 }).catch(() => null);
+                        if (!mRep) continue;
+                        const mList = model.mapMallList(mRep, slotType);
+                        for (const p of (mList.products || [])) {
+                            if (p.isFree && p.canBuy && p.priceCount === 0) {
+                                const bRep = await rpc('mallBuy', { goods_id: p.productId, count: 1 }, true).catch(() => null);
+                                if (bRep?.success) {
+                                    const got = model.mapItemChanges(bRep.reward_items || p.rewards || []);
+                                    const gotText = got.map((r: any) => `${r.name}×${r.amount}`).join('、');
+                                    log('餐厅', `自动领取每日免费礼包「${p.name}」${gotText ? `：${gotText}` : ''}`, {
+                                        module: 'restaurant', event: 'restaurant_daily_share', result: 'ok', productId: p.productId,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                } catch (err: any) {
+                    log('餐厅', `自动领取餐厅任务失败，原因：${err?.message || err}`, {
+                        module: 'restaurant', event: 'restaurant_task', result: 'error',
+                    });
                 }
             }
 
@@ -337,24 +413,54 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                     const actReply = await rpc('activityList', { game_scene_id: 3 }).catch(() => null);
                     const acts = model.mapRestaurantActivities(actReply);
                     if (acts.opening && (acts.opening.claimableTaskCount > 0 || acts.opening.claimableTierCount > 0)) {
+                        const openingAwards: any[] = [];
+                        let openingClaimed = 0;
                         for (const t of (acts.opening.tasks || []).filter((x: any) => x.canClaim)) {
-                            await rpc('activityOperate', { activity_id: t.activityId, operate_type: 82, task_claim: { task_id: t.taskId } }, true).catch(() => {});
+                            const rep = await rpc('activityOperate', { activity_id: t.activityId, operate_type: 82, task_claim: { task_id: t.taskId } }, true).catch(() => null);
+                            if (rep) {
+                                openingClaimed += 1;
+                                openingAwards.push(...model.mapItemChanges(rep?.task_claim?.awards || []));
+                            }
                         }
                         for (const tier of (acts.opening.tiers || []).filter((x: any) => x.canClaim)) {
-                            await rpc('activityOperate', { activity_id: acts.opening.activityId, operate_type: 83, task_tier_claim: { tier_id: tier.tierId } }, true).catch(() => {});
+                            const rep = await rpc('activityOperate', { activity_id: acts.opening.activityId, operate_type: 83, task_tier_claim: { tier_id: tier.tierId } }, true).catch(() => null);
+                            if (rep) {
+                                openingClaimed += 1;
+                                openingAwards.push(...model.mapItemChanges(rep?.task_tier_claim?.awards || []));
+                            }
                         }
-                        log('餐厅', '自动领取开业大吉奖励', {
-                            module: 'restaurant', event: 'restaurant_claim_opening', result: 'ok',
-                        });
+                        if (openingClaimed > 0) {
+                            const awardText = openingAwards.map((r: any) => `${r.name}×${r.amount}`).join('、');
+                            log('餐厅', `自动领取开业大吉奖励 ${openingClaimed} 项${awardText ? `：${awardText}` : ''}`, {
+                                module: 'restaurant', event: 'restaurant_activity_claim', result: 'ok', count: openingClaimed,
+                            });
+                        }
                     }
                     if (acts.battlePass && acts.battlePass.claimableCount > 0) {
-                        await rpc('activityOperate', { activity_id: acts.battlePass.activityId, operate_type: 76, growth_fund_claim: { tier_id: 0 } }, true).catch(() => {});
-                        log('餐厅', `自动领取爆单计划奖励 ${acts.battlePass.claimableCount} 档`, {
-                            module: 'restaurant', event: 'restaurant_claim_battle_pass', result: 'ok', count: acts.battlePass.claimableCount,
-                        });
+                        const claimedTiers: number[] = [];
+                        const bpAwards: any[] = [];
+                        for (const tierId of (acts.battlePass.claimableTierIds || [])) {
+                            const rep = await rpc('activityOperate', {
+                                activity_id: acts.battlePass.activityId,
+                                operate_type: 76,
+                                growth_fund_claim: { tier_id: tierId },
+                            }, true).catch(() => null);
+                            if (rep) {
+                                claimedTiers.push(tierId);
+                                bpAwards.push(...model.mapItemChanges(rep?.growth_fund_claim?.awards || []));
+                            }
+                        }
+                        if (claimedTiers.length > 0) {
+                            const awardText = bpAwards.map((r: any) => `${r.name}×${r.amount}`).join('、');
+                            log('餐厅', `自动领取爆单计划奖励 ${claimedTiers.length} 档（Lv.${claimedTiers.join('/')}）${awardText ? `：${awardText}` : ''}`, {
+                                module: 'restaurant', event: 'restaurant_growth_fund', result: 'ok', count: claimedTiers.length,
+                            });
+                        }
                     }
-                } catch {
-                    // Ignore activity claim error.
+                } catch (err: any) {
+                    log('餐厅', `自动领取活动奖励失败，原因：${err?.message || err}`, {
+                        module: 'restaurant', event: 'restaurant_growth_fund', result: 'error',
+                    });
                 }
             }
 
@@ -372,8 +478,9 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                                 const trashes = Array.isArray(friendRest?.social?.trashes) ? friendRest.social.trashes : [];
                                 const trashIds = trashes.map((t: any) => toNum(t?.trash_id)).filter((id: number) => id > 0);
                                 if (trashIds.length > 0) {
+                                    const hostLabel = friendNames.get(hostGid) || `好友 ${hostGid}`;
                                     await rpc('cleanTrash', { host_gid: hostGid, host_type: 0, trash_ids: trashIds }, true).catch(() => {});
-                                    log('餐厅', `帮好友 ${hostGid} 清理餐厅垃圾 ${trashIds.length} 处`, {
+                                    log('餐厅', `帮「${hostLabel}」清理餐厅垃圾 ${trashIds.length} 处`, {
                                         module: 'restaurant', event: 'restaurant_friend_clean', result: 'ok', hostGid, count: trashIds.length,
                                     });
                                 }
@@ -383,7 +490,8 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                                     const req = types.RestaurantMoochDishRequest.encode(types.RestaurantMoochDishRequest.create({ host_gid: hostGid })).finish();
                                     const { body } = await network.sendMsgAsync('gamepb.restaurantpb.RestaurantSocialService', 'MoochDish', req);
                                     const mRep = types.RestaurantMoochDishReply.decode(body);
-                                    log('餐厅', `去好友 ${hostGid} 餐厅蹭饭（金币+${toNum(mRep?.coin)} 经验+${toNum(mRep?.exp)}）`, {
+                                    const hostLabel = friendNames.get(hostGid) || `好友 ${hostGid}`;
+                                    log('餐厅', `去「${hostLabel}」餐厅蹭饭（金币+${toNum(mRep?.coin)} 经验+${toNum(mRep?.exp)}）`, {
                                         module: 'restaurant', event: 'restaurant_friend_mooch', result: 'ok', hostGid,
                                     });
                                 });

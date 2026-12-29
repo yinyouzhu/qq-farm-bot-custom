@@ -274,10 +274,11 @@ async function operate(action: string, input: any = {}): Promise<any> {
         }
         case 'claimTask': {
             const taskId = intValue(payload.taskId ?? payload.task_id ?? payload.id, '任务', 1);
-            const reply = await rpc('claimTask', { id: taskId, do_shared: false }, true);
+            const doShared = payload.doShared === true || payload.do_shared === true;
+            const reply = await rpc('claimTask', { id: taskId, do_shared: doShared }, true);
             rewards = model.mapItemChanges(reply.items || []);
-            notice = `已领取任务奖励${rewards.length ? `：${rewards.map(r => `${r.name} ×${r.amount}`).join('、')}` : ''}`;
-            event = 'restaurant_task_claim';
+            notice = `已领取任务奖励${doShared ? '（分享翻倍）' : ''}${rewards.length ? `：${rewards.map(r => `${r.name} ×${r.amount}`).join('、')}` : ''}`;
+            event = doShared ? 'restaurant_daily_share' : 'restaurant_task';
             completed = 1;
             break;
         }
@@ -448,8 +449,11 @@ async function operate(action: string, input: any = {}): Promise<any> {
             if (!battlePass) throw error('RESTAURANT_ACTIVITY_NOT_FOUND', '未找到爆单计划活动');
             const tierIds = action === 'claimBattlePassAll'
                 ? battlePass.claimableTierIds
-                : [intValue(payload.tierId ?? payload.tier_id, '奖励等级', 1)];
-            if (!tierIds.length) throw error('RESTAURANT_NOTHING_TO_CLAIM', '暂无可领取的爆单计划奖励');
+                : [intValue(payload.tierId ?? payload.tier_id, '奖励等级', 1)].filter((id: number) => {
+                    const matched = (battlePass.tiers || []).find((t: any) => t.tierId === id);
+                    return matched ? matched.canClaim : false;
+                });
+            if (!tierIds.length) throw error('RESTAURANT_NOTHING_TO_CLAIM', '当前没有可领取的爆单计划奖励');
             let claimed = 0;
             let lastError: any = null;
             for (const tierId of tierIds) {
@@ -469,7 +473,7 @@ async function operate(action: string, input: any = {}): Promise<any> {
             if (!claimed && lastError) throw lastError;
             rewards = mergeRewards(rewards);
             notice = `已领取爆单计划奖励 ${claimed} 档${rewards.length ? `，获得 ${rewards.map((r: any) => `${r.name} ×${r.amount}`).join('、')}` : ''}`;
-            event = 'restaurant_battle_pass_claim';
+            event = 'restaurant_growth_fund';
             completed = claimed;
             break;
         }

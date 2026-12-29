@@ -44,7 +44,7 @@ async function readSnapshot(view: string = 'overview'): Promise<any> {
     const employResult = needEmploy ? await optional('员工概览', () => rpc('employOverview')) : { ok: true, data: null };
     const candidateResult = needEmploy ? await optional('人才市场', () => rpc('candidates')) : { ok: true, data: null };
     const recordsResult = needEmploy ? await optional('雇佣记录', () => rpc('records')) : { ok: true, data: null };
-    const taskResult = needTasks ? await optional('餐厅任务', () => rpc('tasks')) : { ok: true, data: null };
+    const taskResult = needTasks ? await optional('餐厅任务', () => rpc('tasks', { global_scene_id: 3 })) : { ok: true, data: null };
     const studyResult = needStudy ? await optional('偷师进度', () => rpc('studyDispatches')) : { ok: true, data: null };
     let bagResult = needBag ? await optional('餐厅仓库', () => rpc('bag', { global_scene_id: 3 })) : { ok: true, data: null };
     if (needBag && (!bagResult.ok || (!bagResult.data?.physical_items?.length && !bagResult.data?.virtual_items?.length))) {
