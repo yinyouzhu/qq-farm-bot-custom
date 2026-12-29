@@ -3,6 +3,7 @@ export {};
 const store = require('../../models/store');
 const network = require('../../utils/network');
 const { types } = require('../../utils/proto');
+const { getResourcePath } = require('../../config/runtime-paths');
 const { log, toNum } = require('../../utils/utils');
 const { getAllFriends } = require('../friend/api');
 const model = require('./model');
@@ -75,11 +76,11 @@ function resetSchedule(): void {
 }
 
 async function inFriendRestaurant<T>(hostGid: number, fn: () => Promise<T>): Promise<T> {
-    await rpc('enterFriend', { host_gid: hostGid, global_scene_id: 3, reason: 2, host_type: 0 }, false);
+    await rpc('enterFriend', { host_gid: hostGid, global_scene_id: 3, reason: 2 }, false);
     try {
         return await fn();
     } finally {
-        await rpc('leaveFriend', { host_gid: hostGid, global_scene_id: 3, host_type: 0 }, false).catch(() => {});
+        await rpc('leaveFriend', { host_gid: hostGid, global_scene_id: 3 }, false).catch(() => {});
     }
 }
 
@@ -116,7 +117,7 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
             // 1. 结算到期订单
             if (auto.restaurant_process_orders === true) {
                 try {
-                    const orders = model.mapOrders(restaurant?.open_orders);
+                    const orders = (Array.isArray(restaurant?.open_orders) ? restaurant.open_orders : []).map(model.mapOrder);
                     const readyIds = orders.filter((o: any) => o.ready).map((o: any) => o.orderId).filter((id: number) => id > 0);
                     if (readyIds.length > 0) {
                         await rpc('orders', { complete_order_ids: readyIds }, true);
@@ -219,8 +220,9 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
             if (auto.restaurant_auto_research === true || auto.restaurant_auto_replace_dish === true) {
                 try {
                     let overview = await rpc('recipeAll').catch(() => null);
+                    const restLv = Math.max(1, toNum(restaurant?.profile?.level));
                     if (overview && auto.restaurant_auto_research === true) {
-                        const mapped = model.mapRecipes(overview);
+                        const mapped = model.mapRecipeOverview(overview, restLv).recipes;
                         const nowMs = Date.now();
                         for (const r of mapped) {
                             if (r.status === 4 && (!r.researchEndAtMs || r.researchEndAtMs <= nowMs)) {
@@ -244,7 +246,7 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                         overview = await rpc('recipeAll').catch(() => overview);
                     }
                     if (overview && auto.restaurant_auto_replace_dish === true) {
-                        const mapped = model.mapRecipes(overview);
+                        const mapped = model.mapRecipeOverview(overview, restLv).recipes;
                         const mastered = mapped.filter((r: any) => r.status === 2);
                         const slots = model.mapSlots(restaurant?.dish_slots);
                         const usedIds = new Set(slots.filter((s: any) => s.dishId > 0).map((s: any) => s.dishId));
@@ -328,7 +330,7 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                             scannedFriends += 1;
                             try {
                                 const list = await inFriendRestaurant(hostGid, async () => {
-                                    const rep = await rpc('studyCandidates', { host_gid: hostGid, host_type: 0 });
+                                    const rep = await rpc('studyCandidates', { host_gid: hostGid });
                                     return model.mapStudyCandidates(rep);
                                 });
                                 for (const c of list) {
@@ -346,7 +348,7 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                         for (const item of candidates) {
                             if (activeCount >= 4) break;
                             try {
-                                await inFriendRestaurant(item.hostGid, () => rpc('dispatchStudy', { host_gid: item.hostGid, dish_id: item.dishId, host_type: 0 }, true));
+                                await inFriendRestaurant(item.hostGid, () => rpc('dispatchStudy', { host_gid: item.hostGid, dish_id: item.dishId }, true));
                                 activeCount += 1;
                                 dispatched += 1;
                                 lastStudySkipMsg = '';
@@ -434,8 +436,8 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                         rpc('buildInventory').catch(() => null),
                     ]);
                     if (limitsReply && buildReply) {
-                        const furnCfg: any[] = require('../../gameConfig/restaurant/RSTRestaurantFurnitureConfig.json');
-                        const zoneCfg: any[] = require('../../gameConfig/restaurant/RSTRestaurantZoneConfig.json');
+                        const furnCfg: any[] = require(getResourcePath('gameConfig', 'restaurant', 'RSTRestaurantFurnitureConfig.json'));
+                        const zoneCfg: any[] = require(getResourcePath('gameConfig', 'restaurant', 'RSTRestaurantZoneConfig.json'));
                         const furnMetaMap = new Map<number, any>(furnCfg.map((f: any) => [toNum(f?.id), f]));
                         const placedCountByType = new Map<number, number>();
                         const occupied = new Set<string>();
