@@ -157,10 +157,12 @@ const navItems = computed(() => {
   const isAdmin = userStore.isAdmin
   return menuRoutes
     .filter(item => item.showInNav !== false && (!item.adminOnly || isAdmin))
-    .filter(item => !item.scenes || item.scenes.includes(scene.value))
+    .filter(item => (scene.value === 'restaurant'
+      ? item.scenes?.includes('restaurant')
+      : (!item.scenes || item.scenes.includes(scene.value))))
     .map(item => ({
       path: item.path ? `/${item.path}` : '/',
-      label: item.name === 'illustrated' && scene.value === 'restaurant' ? '菜谱' : item.label,
+      label: item.label,
       icon: item.icon,
       group: item.group as MenuGroup | undefined,
     }))
@@ -177,12 +179,14 @@ const navGroups = computed(() => {
   return [{ key: 'main', label: '', items: main }, ...groups].filter(group => group.items.length)
 })
 
-// 牧场场景没有可配置的品牌名，整站按场景换皮时固定用牧场标题。
-const brand = computed(() => (scene.value === 'ranch'
-  ? SCENE_BRAND.ranch
-  : scene.value === 'restaurant'
-    ? SCENE_BRAND.restaurant
-    : { title: appStore.loginPageConfig.title || SCENE_BRAND.farm.title, subtitle: SCENE_BRAND.farm.subtitle }))
+// 牧场、餐厅场景没有可配置的品牌名，整站按场景换皮时固定用对应标题。
+const brand = computed(() => {
+  if (scene.value === 'ranch')
+    return SCENE_BRAND.ranch
+  if (scene.value === 'restaurant')
+    return SCENE_BRAND.restaurant
+  return { title: appStore.loginPageConfig.title || SCENE_BRAND.farm.title, subtitle: SCENE_BRAND.farm.subtitle }
+})
 
 const hasActiveMysteryOffer = computed(() => {
   const offer = mysteryOffer.value
@@ -533,9 +537,7 @@ async function handleLogout() {
 }
 
 .sidebar-link-icon {
-  display: inline-block;
   width: 1.125rem;
-  height: 1.125rem;
   flex: none;
   font-size: 1.125rem;
   text-align: center;

@@ -14,8 +14,7 @@ export const SCENE_BRAND: Record<GameScene, { title: string, subtitle: string }>
 
 export const useSceneStore = defineStore('scene', () => {
   const saved = localStorage.getItem(SCENE_KEY)
-  const initial: GameScene = saved === 'ranch' ? 'ranch' : (saved === 'restaurant' ? 'restaurant' : 'farm')
-  const scene = ref<GameScene>(initial)
+  const scene = ref<GameScene>(saved === 'ranch' || saved === 'restaurant' ? saved : 'farm')
 
   function setScene(value: GameScene) {
     scene.value = value

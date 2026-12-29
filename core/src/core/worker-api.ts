@@ -130,10 +130,10 @@ export class WorkerApiDispatcher {
                     result = await require('../services/ranch').operateRanch(args[0], args[1]);
                     break;
                 case 'getRestaurantState':
-                    result = await require('../services/restaurant').getSnapshot();
+                    result = await require('../services/restaurant').getRestaurantState(args[0] || 'overview');
                     break;
                 case 'operateRestaurant':
-                    result = await require('../services/restaurant').operate(args[0], args[1]);
+                    result = await require('../services/restaurant').operateRestaurant(args[0], args[1] || {});
                     break;
                 case 'getLands':
                     result = await getLandsDetail(args[0] === true);

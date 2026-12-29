@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { useRouter } from 'vue-router'
 import type { GameScene } from '@/stores/scene'
 import { useSceneStore } from '@/stores/scene'
 
@@ -17,20 +16,13 @@ import { useSceneStore } from '@/stores/scene'
  * 这里只登记浏览偏好，不发任何请求，也不能被当成服务端状态读。
  */
 const sceneStore = useSceneStore()
-const router = useRouter()
 const { scene } = storeToRefs(sceneStore)
 
 const OPTIONS: Array<{ value: GameScene, label: string, icon: string, hint: string }> = [
   { value: 'farm', label: '农场', icon: 'i-carbon-sprout', hint: '浏览农场：地块、种植、农场好友与活动' },
   { value: 'ranch', label: '牧场', icon: 'i-carbon-wheat', hint: '浏览牧场：栏舍、设施、牧场好友与牧场活动' },
-  { value: 'restaurant', label: '餐厅', icon: 'i-carbon-restaurant', hint: '浏览餐厅：菜槽、订单、员工、装修与偷师' },
+  { value: 'restaurant', label: '餐厅', icon: 'i-carbon-restaurant', hint: '浏览餐厅：经营、菜谱、仓库、员工与好友' },
 ]
-
-function selectScene(value: GameScene) {
-  sceneStore.setScene(value)
-  if (value === 'restaurant' && router.currentRoute.value.path !== '/')
-    void router.push('/')
-}
 </script>
 
 <template>
@@ -43,7 +35,7 @@ function selectScene(value: GameScene) {
       :class="{ 'is-active': scene === option.value }"
       :aria-pressed="scene === option.value"
       :title="option.hint"
-      @click="selectScene(option.value)"
+      @click="sceneStore.setScene(option.value)"
     >
       <span :class="option.icon" class="sidebar-scene-icon" aria-hidden="true" />
       <span class="sidebar-scene-label">{{ option.label }}</span>
@@ -70,10 +62,10 @@ function selectScene(value: GameScene) {
   height: 2rem;
   align-items: center;
   justify-content: center;
-  gap: 0.375rem;
+  gap: 0.25rem;
   border-radius: var(--r-sm);
   color: var(--text-2);
-  font-size: var(--text-meta);
+  font-size: 0.8125rem;
   font-weight: 500;
   transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }

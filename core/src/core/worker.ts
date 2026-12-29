@@ -20,7 +20,7 @@ const { performQQGroupReward, getQQGroupDailyState } = require('../services/qqgr
 const { performActivityAutoRewards } = require('../services/activity-auto-rewards');
 const { runExclusiveAutomationTask } = require('../services/automation-lock');
 const ranchAutomation = require('../services/ranch/automation');
-const restaurantAutomation = require('../services/restaurant');
+const restaurantAutomation: any = null; // 暂切回上游餐厅实现，停用自定义餐厅自动巡检
 const illustratedAutomation = require('../services/illustrated-automation');
 const { isRanchMarketEnabled, isRanchActionActive, isRanchMarketCurrencyEnabled, RANCH_MARKET_SWITCH_BY_CURRENCY } = require('../config/ranch-automation');
 const { createScheduler, getSchedulerRegistrySnapshot } = require('../services/scheduler');
@@ -226,13 +226,14 @@ function runRanchRoutine(detached = false): Promise<void> {
 }
 
 function restaurantNextRunAt(): number {
+    if (!restaurantAutomation) return Infinity;
     if (!unifiedSchedulerRunning || restaurantRoutineQueued || farmTaskRunning || friendTaskRunning
         || ranchRoutineQueued || !initialFarmCheckDone || !initialFriendCheckDone) return Infinity;
     return Math.max(restaurantAutomation.getRoutineState().nextCheckAt, restaurantDeferredUntil);
 }
 
 function runRestaurantRoutine(detached = false): Promise<void> {
-    if (!session.loginReady || Date.now() < restaurantNextRunAt()) return Promise.resolve();
+    if (!restaurantAutomation || !session.loginReady || Date.now() < restaurantNextRunAt()) return Promise.resolve();
     const generation = session.runtimeGeneration;
     restaurantRoutineQueued = true;
     return runExclusiveAutomationTask('restaurant_routine', async () => {
@@ -886,7 +887,7 @@ function applyRuntimeConfig(snapshot: any, syncNow: boolean = false): number {  
     if (ranchChanged) ranchAutomation.resetSchedule();
     const restaurantChanged = Object.keys(nextRanchAuto).some((key: string) => key.startsWith('restaurant_')
         && (nextRanchAuto as any)[key] !== (prevAuto as any)[key]);
-    if (restaurantChanged) restaurantAutomation.resetSchedule();
+    if (restaurantChanged && restaurantAutomation?.resetSchedule) restaurantAutomation.resetSchedule();
     if (rev > appliedConfigRevision) appliedConfigRevision = rev;
 
     // 优先使用本次下发的间隔，避免 worker 内部 store 漂移导致回退默认值
@@ -1054,7 +1055,7 @@ async function startBot(config: any): Promise<void> {
         session.markLoginReady();
         // 每次登录都重新排队一次集市检查：轮次状态属于本次会话，不能沿用上次连接的判断。
         ranchAutomation.resetSchedule();
-        restaurantAutomation.resetSchedule();
+        restaurantAutomation?.resetSchedule?.();
         if (onSellGain) {
             networkEvents.off('sell', onSellGain);
         }
