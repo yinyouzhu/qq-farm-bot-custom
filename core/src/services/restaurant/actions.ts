@@ -23,6 +23,7 @@ const LABELS: Record<string, string> = {
     visitFriend: '查看好友餐厅',
     previewLayout: '预览装修布局',
     saveLayout: '保存装修布局',
+    upgradeFurniture: '升级家具',
     buyMallGoods: '购买餐厅商城商品',
     claimOpeningTask: '领取开业大吉任务奖励',
     claimOpeningTier: '领取开业大吉阶段奖励',
@@ -347,6 +348,15 @@ async function operate(action: string, input: any = {}): Promise<any> {
             notice = `装修已保存，共摆放 ${placements.length} 件${costs.length ? `，消耗 ${costText(costs)}` : ''}`;
             event = 'restaurant_layout_save';
             completed = placements.length;
+            break;
+        }
+        case 'upgradeFurniture': {
+            const instanceId = intValue(payload.instanceId ?? payload.instance_id, '家具实例', 1);
+            const reply = await rpc('upgradeFurniture', { instance_id: instanceId }, true);
+            costs = snapshotCosts(reply);
+            notice = `家具 #${instanceId} 已升级${costs.length ? `，消耗 ${costText(costs)}` : ''}`;
+            event = 'restaurant_auto_furniture';
+            completed = 1;
             break;
         }
         case 'buyMallGoods': {

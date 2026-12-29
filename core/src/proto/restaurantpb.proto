@@ -722,6 +722,14 @@ message GetDecorLevelRewardsReply {
     repeated DecorLevelReward levels = 1;
 }
 
+message UpgradeFurnitureRequest {
+    int64 instance_id = 1;
+}
+
+message UpgradeFurnitureReply {
+    repeated corepb.Item costs = 1;
+}
+
 message LayoutScorePreview {
     int64 before_total = 1;
     int64 after_total = 2;

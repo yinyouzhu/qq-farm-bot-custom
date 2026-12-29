@@ -267,7 +267,7 @@ function logCategoryMeta(entry: RuntimeLogEntry) {
     return { key: 'staff' as const, text: '员工偷师', cls: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300' }
   if (evt.startsWith('restaurant_friend_') || evt === 'restaurant_expose_learner' || evt === 'restaurant_clean' || /好友|蹭饭|打扫|垃圾|捣乱/.test(msg))
     return { key: 'social' as const, text: '好友互动', cls: 'bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300' }
-  if (['restaurant_process_orders', 'restaurant_processOrders', 'restaurant_place_orders', 'restaurant_restock', 'restaurant_research', 'restaurant_reveal_recipe', 'restaurant_revealRecipe', 'restaurant_reveal', 'restaurant_replace_dish', 'restaurant_replaceDish', 'restaurant_trial_recipe', 'restaurant_trial'].includes(evt) || /补菜|补货|出菜|结算|订单|菜品|研发|试做|上架/.test(msg))
+  if (['restaurant_process_orders', 'restaurant_processOrders', 'restaurant_place_orders', 'restaurant_restock', 'restaurant_research', 'restaurant_reveal_recipe', 'restaurant_revealRecipe', 'restaurant_reveal', 'restaurant_replace_dish', 'restaurant_replaceDish', 'restaurant_trial_recipe', 'restaurant_trial', 'restaurant_auto_furniture', 'restaurant_layout_save'].includes(evt) || /补菜|补货|出菜|结算|订单|菜品|研发|试做|上架|家具|装修/.test(msg))
     return { key: 'dish' as const, text: '经营菜品', cls: 'bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300' }
   return { key: 'dish' as const, text: '系统', cls: 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300' }
 }

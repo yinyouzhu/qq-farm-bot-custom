@@ -52,6 +52,8 @@ function getRoutineState(): { doneToday: boolean; nextCheckAt: number } {
         || auto.restaurant_study_dispatch === true
         || auto.restaurant_auto_research === true
         || auto.restaurant_auto_replace_dish === true
+        || auto.restaurant_auto_furniture === true
+        || auto.restaurant_auto_task_line === true
         || (auto.restaurant_friend_enabled === true && (auto.restaurant_friend_clean === true || auto.restaurant_friend_mooch === true));
     if (!anySubOn) {
         return { doneToday: true, nextCheckAt: Infinity };
@@ -460,6 +462,166 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                 } catch (err: any) {
                     log('餐厅', `自动领取活动奖励失败，原因：${err?.message || err}`, {
                         module: 'restaurant', event: 'restaurant_growth_fund', result: 'error',
+                    });
+                }
+            }
+
+            // 7.5 自动购摆与升级家具（推进成长任务线，如摆放N张M级桌椅）
+            if (auto.restaurant_auto_furniture === true || auto.restaurant_auto_task_line === true) {
+                try {
+                    const FURNITURE_TYPE_BY_NAME: Record<string, number> = {
+                        '桌椅': 1, '灶台': 2, '出餐台': 3, '地板': 4, '墙纸': 5,
+                        '门': 6, '学艺台': 7, '地毯': 8, '摆件': 9, '墙饰': 10, '招牌': 11,
+                    };
+                    const DIRECTION_BY_NAME: Record<string, number> = { '右下': 1, '左下': 2, '左上': 3, '右上': 4 };
+                    const taskNeedByType = new Map<number, { count: number; level: number }>();
+                    if (auto.restaurant_auto_task_line === true) {
+                        const tRep = await rpc('tasks', { global_scene_id: 3 }).catch(() => null);
+                        const tasks = model.mapTasks(tRep).filter((t: any) => !t.completed && !t.isClaimed);
+                        for (const t of tasks) {
+                            const m = String(t.desc || '').match(/(?:摆放|拥有|升级).*?(\d+)\s*[张个台把块套]?\s*(\d+)\s*级\s*(桌椅|灶台|出餐台|学艺台|摆件|地毯|门|招牌|墙饰)/);
+                            if (m) {
+                                const fType = FURNITURE_TYPE_BY_NAME[m[3]] || 0;
+                                if (fType > 0) {
+                                    const prev = taskNeedByType.get(fType) || { count: 0, level: 1 };
+                                    taskNeedByType.set(fType, {
+                                        count: Math.max(prev.count, toNum(m[1]) || 1),
+                                        level: Math.max(prev.level, toNum(m[2]) || 1),
+                                    });
+                                }
+                            }
+                        }
+                    }
+
+                    const layout = restaurant?.layout || {};
+                    const layoutId = toNum(layout.layout_id);
+                    const placedFurnitures = Array.isArray(layout.furnitures) ? layout.furnitures : [];
+                    const restLevel = Math.max(1, toNum(restaurant?.profile?.level));
+                    const expansionX = Math.max(6, toNum(restaurant?.expansion?.x) || 12);
+                    const expansionY = Math.max(6, toNum(restaurant?.expansion?.y) || 12);
+
+                    // 先升级已摆放但等级低于成长任务目标的家具
+                    for (const pf of placedFurnitures) {
+                        const instId = toNum(pf?.instance_id);
+                        const itemId = toNum(pf?.item_id);
+                        const curLv = Math.max(1, toNum(pf?.level));
+                        const info = model.furnitureInfo(itemId);
+                        const fType = toNum(info?.typeCode);
+                        const need = taskNeedByType.get(fType);
+                        if (!need || instId <= 0 || curLv >= need.level) continue;
+                        try {
+                            await rpc('upgradeFurniture', { instance_id: instId }, true);
+                            log('餐厅', `自动升级家具「${info.name}」（Lv.${curLv} → Lv.${curLv + 1}）`, {
+                                module: 'restaurant', event: 'restaurant_auto_furniture', result: 'ok', instanceId: instId, itemId,
+                            });
+                        } catch (err: any) {
+                            log('餐厅', `自动升级家具「${info.name}」失败，原因：${err?.message || err}`, {
+                                module: 'restaurant', event: 'restaurant_auto_furniture', result: 'error', instanceId: instId,
+                            });
+                        }
+                    }
+
+                    // 统计当前已摆放数量与占用坐标，必要时自动购买并摆放新家具
+                    const [limitsReply, buildReply] = await Promise.all([
+                        rpc('furnitureLimits').catch(() => null),
+                        rpc('buildInventory').catch(() => null),
+                    ]);
+                    if (limitsReply && buildReply) {
+                        const furnCfg: any[] = require('../../gameConfig/restaurant/RSTRestaurantFurnitureConfig.json');
+                        const zoneCfg: any[] = require('../../gameConfig/restaurant/RSTRestaurantZoneConfig.json');
+                        const furnMetaMap = new Map<number, any>(furnCfg.map((f: any) => [toNum(f?.id), f]));
+                        const placedCountByType = new Map<number, number>();
+                        const occupied = new Set<string>();
+                        for (const pf of placedFurnitures) {
+                            const itemId = toNum(pf?.item_id);
+                            const fType = toNum(model.furnitureInfo(itemId)?.typeCode);
+                            if (fType > 0) placedCountByType.set(fType, (placedCountByType.get(fType) || 0) + 1);
+                            occupied.add(`${toNum(pf?.placement?.zone_id)}:${toNum(pf?.placement?.position_x)}:${toNum(pf?.placement?.position_y)}`);
+                        }
+                        const maxCountByType = new Map<number, number>();
+                        for (const entry of (Array.isArray(limitsReply?.limits) ? limitsReply.limits : [])) {
+                            if (toNum(entry?.level) > restLevel) continue;
+                            for (const lim of (Array.isArray(entry?.limit) ? entry.limit : [])) {
+                                const fType = toNum(lim?.type);
+                                const cnt = toNum(lim?.count);
+                                if (fType > 0 && cnt > (maxCountByType.get(fType) || 0)) {
+                                    maxCountByType.set(fType, cnt);
+                                }
+                            }
+                        }
+                        const inv = model.mapBuildInventory(buildReply);
+                        const goodsList = (Array.isArray(inv?.items) ? inv.items : []).filter((it: any) => !it.isSkin && it.unlocked);
+                        for (const [fType, maxCount] of maxCountByType.entries()) {
+                            if (auto.restaurant_auto_furniture !== true && !taskNeedByType.has(fType)) continue;
+                            let curCount = placedCountByType.get(fType) || 0;
+                            if (curCount >= maxCount) continue;
+                            const candidates = goodsList
+                                .filter((g: any) => toNum(g.furnitureTypeCode) === fType && furnMetaMap.get(toNum(g.furnitureCfgId))?.canDrag !== false)
+                                .sort((a: any, b: any) => toNum(furnMetaMap.get(toNum(b.furnitureCfgId))?.score) - toNum(furnMetaMap.get(toNum(a.furnitureCfgId))?.score));
+                            if (!candidates.length) continue;
+                            const pick = candidates[0];
+                            const itemId = toNum(pick.furnitureCfgId);
+                            const meta = furnMetaMap.get(itemId);
+                            const dir = typeof meta?.default_direction === 'number'
+                                ? meta.default_direction
+                                : (DIRECTION_BY_NAME[String(meta?.default_direction || '')] || 1);
+                            const targetZone = zoneCfg.find((z: any) => String(z?.allowed_furniture_types || '').split(/[;,]/).map(toNum).includes(fType));
+                            const zoneId = toNum(targetZone?.id) || 102;
+
+                            while (curCount < maxCount) {
+                                let placedOne = false;
+                                for (let x = 0; x < expansionX && !placedOne; x += 1) {
+                                    for (let y = 0; y < expansionY && !placedOne; y += 1) {
+                                        const key = `${zoneId}:${x}:${y}`;
+                                        if (occupied.has(key)) continue;
+                                        const change = {
+                                            added: [{
+                                                instance_id: 0,
+                                                item_id: itemId,
+                                                placement: { zone_id: zoneId, position_x: x, position_y: y, direction: dir },
+                                            }],
+                                            removed_instance_ids: Buffer.alloc(0),
+                                        };
+                                        try {
+                                            const preview = await rpc('previewLayout', { layout_id: layoutId, change });
+                                            const hasDiamondCost = (Array.isArray(preview?.costs) ? preview.costs : []).some((c: any) => {
+                                                const cid = toNum(c?.id);
+                                                return (cid === 1002 || cid === 2) && toNum(c?.count) > 0;
+                                            });
+                                            if (hasDiamondCost) break;
+                                            const saved = await rpc('saveLayout', { layout_id: layoutId, change, name: String(layout?.name || '') }, true);
+                                            occupied.add(key);
+                                            curCount += 1;
+                                            placedOne = true;
+                                            log('餐厅', `自动购买并摆放家具「${pick.name}」`, {
+                                                module: 'restaurant', event: 'restaurant_auto_furniture', result: 'ok', itemId, zoneId, x, y,
+                                            });
+                                            // 如果成长任务要求更高等级，尝试立即升级刚摆放的家具
+                                            const need = taskNeedByType.get(fType);
+                                            if (need && need.level > 1) {
+                                                const newFurn = (Array.isArray(saved?.layout?.furnitures) ? saved.layout.furnitures : [])
+                                                    .find((f: any) => toNum(f?.item_id) === itemId && toNum(f?.placement?.zone_id) === zoneId && toNum(f?.placement?.position_x) === x && toNum(f?.placement?.position_y) === y);
+                                                const newInstId = toNum(newFurn?.instance_id);
+                                                if (newInstId > 0 && toNum(newFurn?.level) < need.level) {
+                                                    await rpc('upgradeFurniture', { instance_id: newInstId }, true).then(() => {
+                                                        log('餐厅', `自动升级新家具「${pick.name}」至 Lv.${toNum(newFurn?.level) + 1}`, {
+                                                            module: 'restaurant', event: 'restaurant_auto_furniture', result: 'ok', instanceId: newInstId,
+                                                        });
+                                                    }).catch(() => {});
+                                                }
+                                            }
+                                        } catch {
+                                            // 坐标被占用或不可摆放，继续尝试下一格
+                                        }
+                                    }
+                                }
+                                if (!placedOne) break;
+                            }
+                        }
+                    }
+                } catch (err: any) {
+                    log('餐厅', `自动购摆家具执行失败，原因：${err?.message || err}`, {
+                        module: 'restaurant', event: 'restaurant_auto_furniture', result: 'error',
                     });
                 }
             }
