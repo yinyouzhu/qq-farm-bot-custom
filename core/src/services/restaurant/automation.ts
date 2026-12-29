@@ -75,20 +75,32 @@ function resetSchedule(): void {
     starvedSince = 0;
 }
 
-async function inFriendRestaurant<T>(hostGid: number, fn: () => Promise<T>): Promise<T> {
-    await rpc('enterFriend', { host_gid: hostGid, global_scene_id: 3, reason: 2 }, false);
+function gidStr(value: any): string {
+    if (value === null || value === undefined) return '';
+    if (typeof value === 'object' && typeof value.toString === 'function') {
+        const s = String(value.toString()).trim();
+        return /^\d{1,20}$/.test(s) && s !== '0' ? s : '';
+    }
+    const s = String(value).trim();
+    return /^\d{1,20}$/.test(s) && s !== '0' ? s : '';
+}
+
+async function inFriendRestaurant<T>(hostGid: string | number, fn: () => Promise<T>): Promise<T> {
+    const gid = gidStr(hostGid);
+    if (!gid) throw new Error('无效好友 GID');
+    await rpc('enterFriend', { host_gid: gid, global_scene_id: 3, reason: 2 }, false);
     try {
         return await fn();
     } finally {
-        await rpc('leaveFriend', { host_gid: hostGid, global_scene_id: 3 }, false).catch(() => {});
+        await rpc('leaveFriend', { host_gid: gid, global_scene_id: 3 }, false).catch(() => {});
     }
 }
 
-function collectFriendGids(selfGid: number): number[] {
-    const set = new Set<number>();
+function collectFriendGids(selfGid: string): string[] {
+    const set = new Set<string>();
     for (const f of model.mapFriends()) {
-        const g = toNum(f?.gid);
-        if (g > 0 && g !== selfGid) set.add(g);
+        const g = gidStr(f?.gid);
+        if (g && g !== selfGid) set.add(g);
     }
     return [...set];
 }
@@ -107,6 +119,7 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
 
     const userState = network.getUserState ? network.getUserState() : {};
     const selfGid = toNum(userState?.gid);
+    const selfGidStr = gidStr(userState?.gid);
 
     try {
         await inScene(async () => {
@@ -276,10 +289,10 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
             }
 
             // 6. 自动召回与派遣偷师
-            const friendNames = new Map<number, string>();
+            const friendNames = new Map<string, string>();
             for (const f of model.mapFriends()) {
-                const g = toNum(f?.gid);
-                if (g > 0 && f?.name) friendNames.set(g, String(f.name));
+                const g = gidStr(f?.gid);
+                if (g && f?.name) friendNames.set(g, String(f.name));
             }
             if (auto.restaurant_study_recall === true || auto.restaurant_study_dispatch === true) {
                 try {
@@ -302,7 +315,7 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                             if (rRep) {
                                 activeCount = Math.max(0, activeCount - 1);
                                 const gained = toNum(rRep?.gain_result?.gained_proficiency) || toNum(d.pendingMastery);
-                                const hostLabel = friendNames.get(toNum(d.hostGid)) || d.hostName || `好友 ${d.hostGid}`;
+                                const hostLabel = friendNames.get(gidStr(d.hostGid)) || d.hostName || `好友 ${d.hostGid}`;
                                 log('餐厅', `自动召回偷师「${d.dish?.name || model.dishName(d.recipeId)}」（${hostLabel}，熟练度 +${gained}）`, {
                                     module: 'restaurant', event: 'restaurant_study_recall', result: 'ok', dispatchId: d.dispatchId,
                                 });
@@ -310,20 +323,25 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                         }
                     }
                     if (auto.restaurant_study_dispatch === true && activeCount < 4) {
-                        const gidSet = new Set<number>(collectFriendGids(selfGid));
+                        const gidSet = new Set<string>(collectFriendGids(selfGidStr));
                         try {
                             const allRes = await getAllFriends(false, 'normal');
                             for (const f of (Array.isArray(allRes?.game_friends) ? allRes.game_friends : [])) {
-                                const g = toNum(f?.gid);
-                                if (g > 0 && g !== selfGid) {
+                                if (f?.is_bot === true || toNum(f?.host_type) > 0) continue;
+                                const g = gidStr(f?.gid);
+                                if (g && g !== selfGidStr) {
                                     gidSet.add(g);
                                     const fname = String(f?.name || f?.remark || f?.nick || '').trim();
                                     if (fname && !friendNames.has(g)) friendNames.set(g, fname);
                                 }
                             }
                         } catch { /* ignore */ }
-                        const candidates: Array<{ hostGid: number; dishId: number; level: number; gain: number }> = [];
+                        const candidates: Array<{ hostGid: string; dishId: number; level: number; gain: number }> = [];
                         let scannedFriends = 0;
+                        let openedCount = 0;
+                        let notOpenedCount = 0;
+                        let cooldownCount = 0;
+                        let otherErrCount = 0;
                         let lastErr = '';
                         for (const hostGid of gidSet) {
                             if (options.canContinue && !options.canContinue()) break;
@@ -333,6 +351,7 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                                     const rep = await rpc('studyCandidates', { host_gid: hostGid });
                                     return model.mapStudyCandidates(rep);
                                 });
+                                openedCount += 1;
                                 for (const c of list) {
                                     if (c.recipeId > 0 && (c.proficiencyCap <= 0 || c.totalProficiency < c.proficiencyCap)) {
                                         const info = model.dishInfo(c.recipeId);
@@ -340,7 +359,15 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                                     }
                                 }
                             } catch (err: any) {
-                                lastErr = String(err?.message || err || '');
+                                const msg = String(err?.message || err || '');
+                                if (msg.includes('1054003') || msg.includes('未创建')) notOpenedCount += 1;
+                                else if (msg.includes('1054108') || msg.includes('偷师') || msg.includes('冷却')) {
+                                    openedCount += 1;
+                                    cooldownCount += 1;
+                                } else {
+                                    otherErrCount += 1;
+                                    lastErr = msg;
+                                }
                             }
                         }
                         candidates.sort((a, b) => (b.level - a.level) || (b.gain > 0 ? 1 : 0) - (a.gain > 0 ? 1 : 0) || b.dishId - a.dishId);
@@ -362,8 +389,9 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                             }
                         }
                         if (dispatched === 0 && activeCount === 0) {
+                            const detail = `已开 ${openedCount}，未开 ${notOpenedCount}${cooldownCount ? `，冷却 ${cooldownCount}` : ''}${otherErrCount ? `，异常 ${otherErrCount}` : ''}，可学候选 ${candidates.length} 项`;
                             logStudySkip(
-                                `自动偷师未派出：扫描 ${scannedFriends} 位好友（可学候选 ${candidates.length} 项）${lastErr ? `，原因：${lastErr}` : ''}`,
+                                `自动偷师未派出：扫描 ${scannedFriends} 位好友（${detail}）${lastErr ? `，原因：${lastErr}` : ''}`,
                                 lastErr ? 'error' : 'skip',
                             );
                         }
@@ -650,14 +678,14 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                 }
             }
 
-            // 8. 好友餐厅互动（清垃圾 / 蹭饭）
+            // 9. 好友餐厅互动（清垃圾 / 蹭饭）
             if (auto.restaurant_friend_enabled === true && (auto.restaurant_friend_clean === true || auto.restaurant_friend_mooch === true)) {
                 try {
-                    const gids = collectFriendGids(selfGid);
+                    const gids = collectFriendGids(selfGidStr);
                     for (const hostGid of gids) {
                         if (options.canContinue && !options.canContinue()) break;
                         try {
-                            const vReply = await rpc('visitorView', { host_gid: hostGid, host_type: 0 });
+                            const vReply = await rpc('visitorView', { host_gid: hostGid });
                             const friendRest = vReply?.restaurant;
                             if (!friendRest) continue;
                             if (auto.restaurant_friend_clean === true) {
@@ -673,7 +701,7 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                             }
                             if (auto.restaurant_friend_mooch === true && friendRest?.social?.mooch_status?.can_mooch && types.RestaurantMoochDishRequest && types.RestaurantMoochDishReply) {
                                 await inFriendRestaurant(hostGid, async () => {
-                                    const req = types.RestaurantMoochDishRequest.encode(types.RestaurantMoochDishRequest.create({ host_gid: hostGid })).finish();
+                                    const req = types.RestaurantMoochDishRequest.encode(types.RestaurantMoochDishRequest.fromObject({ host_gid: hostGid })).finish();
                                     const { body } = await network.sendMsgAsync('gamepb.restaurantpb.RestaurantSocialService', 'MoochDish', req);
                                     const mRep = types.RestaurantMoochDishReply.decode(body);
                                     const hostLabel = friendNames.get(hostGid) || `好友 ${hostGid}`;
