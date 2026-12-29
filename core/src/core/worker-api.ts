@@ -30,6 +30,7 @@ const READ_ONLY_PANEL_METHODS: ReadonlySet<string> = new Set([
     'getPetProtectLogs',
     'getDailyGiftOverview',
     'getRanchState',
+    'getRestaurantState',
     'getRanchActivityDirectorySnapshot',
     'getActivityDirectorySnapshot',
     'getActivityCenterSnapshot',

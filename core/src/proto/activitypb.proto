@@ -466,6 +466,29 @@ message ActivityData {
     ActivityBodyAnnualReport report = 134;
 }
 
+message RestaurantActivityOperateRequest {
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    TaskClaimReq task_claim = 182;
+    TaskTierClaimReq task_tier_claim = 183;
+    GrowthFundClaimReq growth_fund_claim = 200;
+}
+
+message TaskInfo {
+    int64 task_id = 1;
+    int64 progress = 2;
+    int64 target = 3;
+    int32 status = 4;
+    repeated corepb.Item reward = 5;
+    string desc = 6;
+    int64 unlock_day = 7;
+}
+
+message TaskTierClaimRsp {
+    repeated int64 claimed_tier_ids = 1 [packed = true];
+    repeated corepb.Item awards = 2;
+}
+
 // 客户端 ActivityBodyWish（活动类型 36，2026 雪乡围炉祈愿）。
 message ActivityBodyWish {
     int64 total_wish_count = 1;
@@ -891,9 +914,10 @@ message ActivityOperateReply {
     YshfCatalog yshf_catalog = 197;
     YshfShareReply yshf_share = 198;
     YshfCommissionReply yshf_commission = 199;
+    TaskClaimRsp task_claim = 182;
+    TaskTierClaimRsp task_tier_claim = 183;
     WishDoRsp wish_do = 231;
     WishGetHistoryRsp wish_get_history = 232;
-    TaskClaimRsp task_claim = 182;
     ReportClaimRewardRsp report_claim_reward = 237;
 }
 
