@@ -7,7 +7,7 @@ function getApiErrorMessage(cause: any, fallback: string): string {
   return String(data?.errorMessage || data?.error || cause?.message || fallback)
 }
 
-export type RestaurantSection = 'overview' | 'personal' | 'recipes' | 'warehouse' | 'work' | 'friends' | 'mall' | 'activities'
+export type RestaurantSection = 'overview' | 'personal' | 'recipes' | 'warehouse' | 'work' | 'friends' | 'mall' | 'activities' | 'logs'
 
 export interface RestaurantOperationResult {
   status: 'confirmed' | 'skipped'

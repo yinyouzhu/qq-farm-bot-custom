@@ -177,6 +177,7 @@ const RESTAURANT_SECTION_ITEMS = [
   { path: '/restaurant?tab=activities', label: '活动', icon: 'i-carbon-gift' },
   { path: '/restaurant?tab=work', label: '工作', icon: 'i-carbon-user-multiple' },
   { path: '/restaurant?tab=friends', label: '好友', icon: 'i-carbon-user-avatar' },
+  { path: '/restaurant?tab=logs', label: '日志', icon: 'i-carbon-document' },
 ]
 
 /** 分组只是导航的信息层级，权限和场景过滤仍在 navItems 里完成，不在模板里再判一次。 */

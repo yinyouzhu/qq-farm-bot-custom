@@ -349,12 +349,62 @@ function mapRecipeProgress(rp: any): any {
     };
 }
 
-function mapRecipeOverview(reply: any): any {
+function mapRecipeOverview(reply: any, restaurantLevel = 1, equippedDishIds: Set<number> = new Set()): any {
     const rawMap = reply?.recipes || {};
     const recipes = Object.keys(rawMap).map((key: string) => {
         const value = rawMap[key];
-        return mapRecipeProgress(value && value.dish_id !== undefined ? value : { dish_id: key, ...value });
+        const mapped = mapRecipeProgress(value && value.dish_id !== undefined ? value : { dish_id: key, ...value });
+        if (mapped && equippedDishIds.has(mapped.recipeId) && mapped.status !== 2) {
+            mapped.status = 2;
+            mapped.statusName = recipeStatusName(2);
+            mapped.mastered = true;
+            mapped.canResearch = false;
+            mapped.canTrial = false;
+            mapped.levelLocked = false;
+        }
+        return mapped;
     }).filter(Boolean);
+    const seenIds = new Set(recipes.map((r: any) => num(r.recipeId)));
+    for (const [idStr, meta] of Object.entries(DISHES)) {
+        const dishId = num(idStr);
+        if (dishId <= 0 || seenIds.has(dishId)) continue;
+        if (num((meta as any)?.cuisineId) !== 0) continue;
+        const dish = dishInfo(dishId);
+        const unlocked = restaurantLevel >= num(dish.level) || equippedDishIds.has(dishId);
+        const status = unlocked ? 2 : 3;
+        recipes.push({
+            recipeId: dishId,
+            name: dish.name,
+            type: dish.type,
+            typeName: dish.typeName,
+            cuisineId: dish.cuisineId,
+            cuisineName: dish.cuisineName,
+            level: dish.level,
+            requirementLevel: dish.level,
+            profit: dish.profit,
+            exp: dish.exp,
+            price: dish.price,
+            cost: dish.cost,
+            desc: dish.desc,
+            ingredients: dish.ingredients,
+            icon: dish.icon,
+            status,
+            statusName: recipeStatusName(status),
+            hasRedDot: false,
+            learnSource: 3,
+            proficiency: unlocked ? 1 : 0,
+            seen: true,
+            researchStartMs: 0,
+            researchDurationMs: 0,
+            researchEndMs: 0,
+            researchRemainingSec: 0,
+            trialProgress: { failCount: 0, canReveal: false, ingredientIds: [] },
+            canResearch: false,
+            canTrial: false,
+            mastered: status === 2,
+            levelLocked: status === 3,
+        });
+    }
     return {
         cuisineId: num(reply?.cuisine_id),
         cuisineChangesUsed: num(reply?.cuisine_changes_used),
@@ -1162,20 +1212,21 @@ function mapBattlePassActivity(reply: any): any {
     if (!entry) return null;
     const head = entry.activity || {};
     const fund = entry.growth_fund || {};
+    const unlocked = !!fund.unlocked;
     const groups = (fund.groups || []).map((g: any) => ({
         groupId: num(g.group_id),
         unlocked: !!g.unlocked,
         level: num(g.level),
         hasClaimable: !!g.has_claimable_reward,
-        tiers: (g.tiers || []).map((t: any) => mapGrowthTier(t)).sort((a: any, b: any) => a.tierId - b.tierId),
+        tiers: (g.tiers || []).map((t: any) => mapGrowthTier(t, unlocked || !!g.unlocked)).sort((a: any, b: any) => a.tierId - b.tierId),
     }));
     let rawTiers = Array.isArray(fund.tiers) && fund.tiers.length
         ? fund.tiers
         : groups.flatMap((g: any) => g.tiers.map((t: any) => ({ ...t, raw: true })));
     if (!Array.isArray(fund.tiers) || !fund.tiers.length) {
-        rawTiers = (fund.groups || []).flatMap((g: any) => (g.tiers || []).map((t: any) => mapGrowthTier(t)));
+        rawTiers = (fund.groups || []).flatMap((g: any) => (g.tiers || []).map((t: any) => mapGrowthTier(t, unlocked || !!g.unlocked)));
     }
-    const tiers = (Array.isArray(fund.tiers) && fund.tiers.length ? fund.tiers.map((t: any) => mapGrowthTier(t)) : rawTiers)
+    const tiers = (Array.isArray(fund.tiers) && fund.tiers.length ? fund.tiers.map((t: any) => mapGrowthTier(t, unlocked)) : rawTiers)
         .sort((a: any, b: any) => a.groupId - b.groupId || a.tierId - b.tierId);
     const claimableTierIds = Array.from(new Set(tiers.filter((t: any) => t.canClaim).map((t: any) => t.tierId)));
     const beginSec = num(head.begin_time);
@@ -1204,18 +1255,20 @@ function mapBattlePassActivity(reply: any): any {
     };
 }
 
-function mapGrowthTier(t: any): any {
+function mapGrowthTier(t: any, unlocked = false): any {
     const groupId = num(t.group_id);
-    const reached = !!t.reached || num(t.state) === 2 && !t.free_claimed && !t.paid_claimed;
+    const state = num(t.state);
     const freeClaimed = !!t.free_claimed;
     const paidClaimed = !!t.paid_claimed;
+    const fullyClaimed = state === 3 || (freeClaimed && (paidClaimed || !unlocked));
+    const reached = !!t.reached || (state === 2 && !freeClaimed && !paidClaimed);
     const freeRewards = mapItemChanges(t.free_reward || []);
     const paidRewards = mapItemChanges(t.reward || []);
-    const canClaim = !!t.claimable || (num(t.state) === 2 && reached);
+    const canClaim = !fullyClaimed && (!!t.claimable || state === 2 || (reached && (!freeClaimed || (unlocked && !paidClaimed))));
     return {
         tierId: num(t.tier_id),
         groupId,
-        state: num(t.state),
+        state,
         reached,
         freeClaimed,
         paidClaimed,

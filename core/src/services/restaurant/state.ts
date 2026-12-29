@@ -90,7 +90,10 @@ async function readSnapshot(view: string = 'overview'): Promise<any> {
         return { profiles, tabs };
     }) : { ok: true, data: null };
 
-    const recipeOverview = recipeResult.ok ? model.mapRecipeOverview(recipeResult.data) : null;
+    const equippedDishIds = new Set<number>(
+        (mapped.slots || []).map((s: any) => model.num(s.dishId)).filter((id: number) => id > 0),
+    );
+    const recipeOverview = recipeResult.ok ? model.mapRecipeOverview(recipeResult.data, model.num(mapped.info?.level) || 1, equippedDishIds) : null;
     const recipesReply = recipeOverview;
     const recipes = recipesReply ? recipesReply.recipes : [];
     const cuisineId = recipesReply?.cuisineId || mapped.cuisineId || 0;

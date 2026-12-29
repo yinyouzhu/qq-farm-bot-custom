@@ -13,6 +13,7 @@ const LABELS: Record<string, string> = {
     trial: '菜品试做',
     revealRecipe: '查看试做配方',
     hire: '雇佣员工',
+    changeStaffJob: '调整员工岗位',
     cleanTrash: '清理餐厅垃圾',
     processOrders: '处理餐厅订单',
     markRecipeViewed: '查看菜谱',
@@ -214,6 +215,16 @@ async function operate(action: string, input: any = {}): Promise<any> {
             const name = model.str(staff?.profile?.name) || `员工 ${staffCfgId}`;
             notice = `已雇佣 ${name}（${model.roleName(role)}）${costs.length ? `，消耗 ${costText(costs)}` : ''}`;
             event = 'restaurant_hire';
+            completed = 1;
+            break;
+        }
+        case 'changeStaffJob': {
+            const empRaw = payload.employmentId ?? payload.employment_id ?? payload.staffId ?? payload.staff_id ?? payload.instanceId ?? payload.id;
+            const employmentId = intValue(empRaw, '员工ID', 1);
+            const job = intValue(payload.job ?? payload.role, '职位', 1, 3);
+            await rpc('changeStaffJob', { employment_id: employmentId, job }, true);
+            notice = `已调整员工岗位为 ${model.roleName(job)}`;
+            event = 'restaurant_change_staff_job';
             completed = 1;
             break;
         }

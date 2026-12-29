@@ -9,6 +9,7 @@ import { getPlatformLabel, useAccountStore } from '@/stores/account'
 import { useRestaurantStore, type RestaurantSection } from '@/stores/restaurant'
 import { useStatusStore } from '@/stores/status'
 import { useToastStore } from '@/stores/toast'
+import { normalizeRuntimeLog, type RuntimeLogEntry } from '@/utils/runtime-log'
 
 interface SectionTab { key: RestaurantSection, label: string, icon: string, path: string }
 
@@ -21,6 +22,7 @@ const TABS: SectionTab[] = [
   { key: 'activities', label: '活动', icon: 'i-carbon-gift', path: '/restaurant/activities' },
   { key: 'work', label: '工作', icon: 'i-carbon-user-multiple', path: '/restaurant/work' },
   { key: 'friends', label: '好友', icon: 'i-carbon-user-avatar', path: '/restaurant/friends' },
+  { key: 'logs', label: '日志', icon: 'i-carbon-document', path: '/restaurant/logs' },
 ]
 
 const CATALOG: any = catalogData
@@ -42,7 +44,7 @@ const { state, loading, busy, error, notice, visit, layoutPreview } = storeToRef
 const accountStore = useAccountStore()
 const { currentAccountId, currentAccount } = storeToRefs(accountStore)
 const statusStore = useStatusStore()
-const { status, currentStatusReady } = storeToRefs(statusStore)
+const { status, currentStatusReady, logs: statusLogs, accountLogs: statusAccountLogs } = storeToRefs(statusStore)
 const failedAvatar = ref('')
 
 const route = useRoute()
@@ -56,6 +58,7 @@ const createForm = reactive({ name: '', cuisineId: 2, avatar: 1 })
 const restockCounts = reactive<Record<number, string>>({})
 const replaceSelection = reactive<Record<number, number>>({})
 const hireRoles = reactive<Record<number, number>>({})
+const staffRoleEdits = reactive<Record<string, number>>({})
 const failedAvatars = reactive<Record<string, boolean>>({})
 const failedImages = reactive<Record<string, boolean>>({})
 
@@ -207,11 +210,120 @@ const filteredRecipes = computed(() => completedRecipes.value.filter((recipe: an
 watch(
   () => [currentAccountId.value, section.value] as const,
   ([accountId, view]) => {
-    if (accountId)
-      void restaurant.load(String(accountId), view)
+    if (!accountId)
+      return
+    void restaurant.load(String(accountId), view)
+    if (view === 'logs')
+      void refreshLogs()
   },
   { immediate: true },
 )
+
+type RestaurantLogCategory = 'all' | 'reward' | 'dish' | 'staff' | 'social' | 'error'
+const LOG_CATEGORIES: Array<{ key: RestaurantLogCategory, label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'reward', label: '奖励领取' },
+  { key: 'dish', label: '经营菜品' },
+  { key: 'staff', label: '员工偷师' },
+  { key: 'social', label: '好友互动' },
+  { key: 'error', label: '失败告警' },
+]
+const logCategory = ref<RestaurantLogCategory>('all')
+const logKeyword = ref('')
+const logRefreshing = ref(false)
+
+async function refreshLogs() {
+  const id = String(currentAccountId.value || '')
+  if (!id || logRefreshing.value)
+    return
+  logRefreshing.value = true
+  try {
+    await Promise.all([
+      statusStore.fetchLogs(id, { limit: 150, module: 'restaurant' }),
+      statusStore.fetchAccountLogs(id),
+    ])
+  }
+  finally {
+    logRefreshing.value = false
+  }
+}
+
+function logStatusMeta(entry: RuntimeLogEntry) {
+  if (entry.level === 'error' || /失败|报错|异常|错误/.test(entry.msg))
+    return { kind: 'error', label: '失败' }
+  if (entry.level === 'warn')
+    return { kind: 'warn', label: '提示' }
+  return { kind: 'ok', label: '成功' }
+}
+
+function logCategoryMeta(entry: RuntimeLogEntry) {
+  const text = `${entry.event || ''} ${entry.msg || ''}`
+  if (logStatusMeta(entry).kind === 'error')
+    return { key: 'error' as const, label: '失败告警' }
+  if (/分享|签到|开业|爆单|任务|工资|奖励|礼盒|雇佣奖励|claim|reward|share|task|salary/i.test(text))
+    return { key: 'reward' as const, label: '奖励领取' }
+  if (/补菜|补货|出菜|结算|订单|菜品|研发|试做|上架|dish|recipe|order|restock|menu/i.test(text))
+    return { key: 'dish' as const, label: '经营菜品' }
+  if (/偷师|派遣|召回|员工|厨师|服务员|换岗|雇佣|staff|study|hire/i.test(text))
+    return { key: 'staff' as const, label: '员工偷师' }
+  if (/好友|蹭饭|打扫|垃圾|捣乱|访问|friend|visit|trash|social|mooch/i.test(text))
+    return { key: 'social' as const, label: '好友互动' }
+  return { key: 'dish' as const, label: '经营菜品' }
+}
+
+function splitLogDetail(entry: RuntimeLogEntry) {
+  const raw = String(entry.msg || '').trim()
+  const match = raw.match(/^(.*?)(?:[（(]\s*(?:原因|error|err)[:：]\s*([^）)]+)[）)]|\s*[|｜]\s*(?:原因|error|err)[:：]\s*(.+))$/i)
+  if (match) {
+    return {
+      title: match[1]?.trim() || raw,
+      reason: (match[2] || match[3] || '').trim(),
+    }
+  }
+  return { title: raw, reason: '' }
+}
+
+const restaurantLogs = computed<RuntimeLogEntry[]>(() => {
+  const merged = [
+    ...(statusLogs.value || []).map(item => normalizeRuntimeLog(item, false)),
+    ...(statusAccountLogs.value || []).map(item => normalizeRuntimeLog(item, true)),
+  ].filter(entry =>
+    entry.module === 'restaurant'
+    || entry.tag === '餐厅'
+    || String(entry.event || '').startsWith('restaurant_'),
+  )
+  const seen = new Set<string>()
+  const deduped: RuntimeLogEntry[] = []
+  for (const entry of merged) {
+    const key = `${entry.ts || entry.time}|${entry.msg}`
+    if (seen.has(key))
+      continue
+    seen.add(key)
+    deduped.push(entry)
+  }
+  return deduped.sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0))
+})
+
+const filteredRestaurantLogs = computed(() => {
+  const kw = logKeyword.value.trim().toLowerCase()
+  return restaurantLogs.value.filter((entry) => {
+    if (logCategory.value !== 'all') {
+      if (logCategory.value === 'error') {
+        if (logStatusMeta(entry).kind !== 'error')
+          return false
+      }
+      else if (logCategoryMeta(entry).key !== logCategory.value) {
+        return false
+      }
+    }
+    if (kw) {
+      const hay = `${entry.time} ${entry.msg} ${entry.event || ''} ${entry.tag || ''}`.toLowerCase()
+      if (!hay.includes(kw))
+        return false
+    }
+    return true
+  })
+})
 
 watch(state, (next) => {
   if (!next)
@@ -280,7 +392,27 @@ function replaceDish(slot: any) {
   void act('replaceDish', { slotId: slot.slotId, dishId })
 }
 function masteredChoices(slot: any) {
-  return masteredRecipes.value.filter((recipe: any) => Number(recipe.type === 'side' ? 2 : 1) === Number(slot.kind))
+  return masteredRecipes.value
+    .filter((recipe: any) => Number(recipe.type === 'side' ? 2 : 1) === Number(slot.kind))
+    .slice()
+    .sort((a: any, b: any) => (Number(b.level) || 1) - (Number(a.level) || 1) || (Number(b.profit) || 0) - (Number(a.profit) || 0) || Number(a.recipeId) - Number(b.recipeId))
+}
+function employeeKey(employee: any) {
+  return String(employee.employmentId || employee.instanceId || employee.id || employee.staffCfgId || '')
+}
+function changeEmployeeJob(employee: any) {
+  const key = employeeKey(employee)
+  const targetId = Number(employee.employmentId || employee.instanceId || employee.id || 0)
+  const job = Number(staffRoleEdits[key] ?? employee.role ?? 2)
+  if (!targetId) {
+    toast.warning('缺少有效的员工雇佣 ID，无法换岗')
+    return
+  }
+  if (job === Number(employee.role)) {
+    toast.warning('当前已是该岗位')
+    return
+  }
+  void act('changeStaffJob', { employmentId: targetId, job })
 }
 function hire(candidate: any, option: any) {
   const role = Number(hireRoles[candidate.staffCfgId] || candidate.workingJob || 2)
@@ -986,8 +1118,10 @@ function markImageFailed(key: string) {
                 </div>
                 <div class="recipe-card__foot">
                   <span class="rest-tag" :class="{ 'rest-tag--warn': recipe.status === 4 || recipe.status === 3, 'rest-tag--muted': recipe.status === 0 }">{{ recipe.statusName }}</span>
-                  <BaseButton variant="secondary" size="sm" class="!h-7 !px-2 text-xs" v-if="recipe.status === 1" :loading="busy" @click="detailDish = recipe">试做</BaseButton>
-                  <BaseButton variant="primary" size="sm" class="!h-7 !px-2 text-xs" v-if="recipe.status === 1" :loading="busy" @click="research(recipe)">开始研发</BaseButton>
+                  <div v-if="recipe.status === 1" class="flex flex-wrap items-center gap-1.5">
+                    <BaseButton variant="secondary" size="sm" class="!h-7 !px-2 text-xs" @click="detailDish = recipe">试做</BaseButton>
+                    <BaseButton variant="primary" size="sm" class="!h-7 !px-2 text-xs" :disabled="busy" @click="research(recipe)">开始研发</BaseButton>
+                  </div>
                   <span v-else-if="recipe.status === 4" class="rest-muted-text">{{ fmtRemaining(researchRemaining(recipe)) }}</span>
                   <button v-else type="button" class="link-btn" @click="detailDish = recipe">详情</button>
                 </div>
@@ -1231,7 +1365,29 @@ function markImageFailed(key: string) {
                   <span v-for="b in employee.buffs || []" :key="`${employee.id}:${b.cfgId}:${b.type}`" class="rest-tag rest-tag--muted">{{ b.name }}</span>
                   <div class="rest-muted-text">{{ employee.expireAt ? `到期：${fmtSec(employee.expireAt)}` : '长期雇佣' }}</div>
                 </div>
-                <span class="rest-tag" :class="{ 'rest-tag--warn': employee.expired }">{{ employee.expired ? '已到期' : '在岗' }}</span>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <select
+                    v-if="Number(employee.employmentId || employee.instanceId || employee.id || 0) > 0"
+                    :value="staffRoleEdits[employeeKey(employee)] ?? employee.role ?? 2"
+                    class="rounded border border-amber-200 bg-white px-2 py-1 text-xs"
+                    @change="staffRoleEdits[employeeKey(employee)] = Number(($event.target as HTMLSelectElement).value)"
+                  >
+                    <option :value="1">厨师</option>
+                    <option :value="2">服务员</option>
+                    <option :value="3">安保</option>
+                  </select>
+                  <BaseButton
+                    v-if="Number(employee.employmentId || employee.instanceId || employee.id || 0) > 0"
+                    variant="secondary"
+                    size="sm"
+                    class="!h-7 !px-2 text-xs"
+                    :disabled="busy || Number(staffRoleEdits[employeeKey(employee)] ?? employee.role ?? 2) === Number(employee.role)"
+                    @click="changeEmployeeJob(employee)"
+                  >
+                    换岗
+                  </BaseButton>
+                  <span class="rest-tag" :class="{ 'rest-tag--warn': employee.expired }">{{ employee.expired ? '已到期' : '在岗' }}</span>
+                </div>
               </div>
             </div>
             <div class="rest-card">
@@ -1376,6 +1532,73 @@ function markImageFailed(key: string) {
                   </BaseButton>
                 </div>
               </div>
+            </div>
+          </section>
+        </template>
+
+        <!-- 日志 -->
+        <template v-else-if="section === 'logs'">
+          <section class="rest-card">
+            <div class="rest-card__head">
+              <div>
+                <h3 class="rest-card__title">餐厅日志 <small>{{ filteredRestaurantLogs.length }} / {{ restaurantLogs.length }} 条</small></h3>
+                <p class="rest-muted-text">展示当前账号的餐厅自动化执行、奖励领取、员工偷师与好友互动记录</p>
+              </div>
+              <BaseButton variant="secondary" size="sm" :loading="logRefreshing" @click="refreshLogs">刷新日志</BaseButton>
+            </div>
+
+            <div class="log-toolbar">
+              <div class="log-pills">
+                <button
+                  v-for="cat in LOG_CATEGORIES"
+                  :key="cat.key"
+                  type="button"
+                  class="pill-btn"
+                  :class="{ 'is-active': logCategory === cat.key }"
+                  @click="logCategory = cat.key"
+                >
+                  {{ cat.label }}
+                </button>
+              </div>
+              <input
+                v-model="logKeyword"
+                type="search"
+                class="log-search"
+                placeholder="搜索日志或错误码..."
+              >
+            </div>
+
+            <div v-if="!filteredRestaurantLogs.length" class="rest-empty">
+              {{ restaurantLogs.length ? '当前筛选条件下暂无匹配日志' : '暂无餐厅日志，开启自动执行或触发操作后会在此显示' }}
+            </div>
+            <div v-else class="log-table-wrap">
+              <table class="log-table">
+                <thead>
+                  <tr>
+                    <th class="log-col-time">时间</th>
+                    <th class="log-col-status">状态</th>
+                    <th class="log-col-cat">分类</th>
+                    <th>日志详情</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="entry in filteredRestaurantLogs" :key="entry.id || `${entry.ts}-${entry.msg}`">
+                    <td class="log-col-time">{{ entry.time || '—' }}</td>
+                    <td class="log-col-status">
+                      <span class="log-badge" :class="`log-badge--${logStatusMeta(entry).kind}`">
+                        {{ logStatusMeta(entry).label }}
+                      </span>
+                    </td>
+                    <td class="log-col-cat">
+                      <span class="rest-tag rest-tag--muted">{{ logCategoryMeta(entry).label }}</span>
+                    </td>
+                    <td class="log-col-detail">
+                      <div class="log-msg">{{ splitLogDetail(entry).title }}</div>
+                      <div v-if="splitLogDetail(entry).reason" class="log-reason">原因：{{ splitLogDetail(entry).reason }}</div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           </section>
         </template>
@@ -1579,7 +1802,7 @@ function markImageFailed(key: string) {
 .recipe-card__top { display: flex; align-items: center; gap: 8px; }
 .recipe-card__img { width: 54px; height: 54px; flex: 0 0 auto; border-radius: 12px; background: #fff; object-fit: contain; }
 .recipe-card__meta { display: flex; flex-wrap: wrap; gap: 4px 8px; color: var(--rest-muted); font-size: 11px; }
-.recipe-card__foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 24px; }
+.recipe-card__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; min-height: 24px; }
 
 .rest-card--staff { background-image: linear-gradient(135deg, rgba(255, 253, 247, 0.96), rgba(255, 245, 229, 0.9)), url('/restaurant-assets/ui/bg-staff.png'); background-size: cover; background-position: center; }
 .employee-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid rgba(119, 82, 45, 0.08); }
@@ -1667,4 +1890,21 @@ function markImageFailed(key: string) {
 .bp-tier__label--paid { background: #fff0d9; color: #b06220; }
 .slot-card--locked { opacity: 0.78; background: #fffaf1; }
 .recipe-card__unlock--locked { color: #c05621; font-weight: 600; }
+.log-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.log-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.log-search { min-width: 210px; flex: 0 1 260px; height: 32px; padding: 0 10px; border: 1px solid var(--rest-line); border-radius: 10px; background: #fff; color: var(--rest-ink); font-size: 13px; }
+.log-table-wrap { overflow-x: auto; border: 1px solid var(--rest-line); border-radius: 14px; background: #fffdf9; }
+.log-table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
+.log-table th { padding: 10px 12px; border-bottom: 1px solid var(--rest-line); background: #fff6e9; color: var(--rest-muted); font-weight: 600; white-space: nowrap; }
+.log-table td { padding: 10px 12px; border-bottom: 1px solid #f5e9d9; vertical-align: top; }
+.log-table tbody tr:last-child td { border-bottom: 0; }
+.log-col-time { width: 145px; white-space: nowrap; color: var(--rest-muted); font-variant-numeric: tabular-nums; }
+.log-col-status { width: 76px; white-space: nowrap; }
+.log-col-cat { width: 98px; white-space: nowrap; }
+.log-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.log-badge--ok { background: #eaf7ee; color: #1f7a44; }
+.log-badge--warn { background: #fff3dc; color: #b26516; }
+.log-badge--error { background: #fdecec; color: #c43c3c; }
+.log-msg { color: var(--rest-ink); line-height: 1.45; word-break: break-word; }
+.log-reason { display: inline-block; margin-top: 4px; padding: 3px 8px; border-radius: 8px; background: #fff0f0; color: #b43636; font-size: 12px; }
 </style>
