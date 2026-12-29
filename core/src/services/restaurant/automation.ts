@@ -155,8 +155,8 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                 try {
                     const trashes = Array.isArray(restaurant?.social?.trashes) ? restaurant.social.trashes : [];
                     const trashIds = trashes.map((t: any) => toNum(t?.trash_id)).filter((id: number) => id > 0);
-                    if (trashIds.length > 0 && selfGid > 0) {
-                        await rpc('cleanTrash', { host_gid: selfGid, host_type: 0, trash_ids: trashIds }, true);
+                    if (trashIds.length > 0) {
+                        await rpc('cleanTrash', { trash_ids: Buffer.alloc(0) }, true);
                         log('餐厅', `自动清理自家餐厅垃圾 ${trashIds.length} 处`, {
                             module: 'restaurant', event: 'restaurant_clean_trash', result: 'ok', count: trashIds.length,
                         });
@@ -282,15 +282,24 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
             if (auto.restaurant_study_recall === true || auto.restaurant_study_dispatch === true) {
                 try {
                     const dispatchesReply = await rpc('studyDispatches').catch(() => null);
-                    const dispatches = model.mapStudyDispatches(dispatchesReply);
+                    const friendsList = model.mapFriends();
+                    const dispatches = (Array.isArray(dispatchesReply?.records) ? dispatchesReply.records : [])
+                        .filter((d: any) => toNum(d?.dispatch_id) > 0)
+                        .map((d: any) => model.mapStudyDispatch(d, friendsList));
                     let activeCount = 0;
+                    const nowMs = Date.now();
                     for (const d of dispatches) {
-                        if (d.endReason === 0) activeCount += 1;
-                        if (auto.restaurant_study_recall === true && d.canRecall) {
+                        if (d.active) activeCount += 1;
+                        const readyToRecall = d.active && (
+                            (d.durationSec > 0 && d.remainingSec <= 0)
+                            || (d.recallReadyAt > 0 && d.recallReadyAt * 1000 <= nowMs)
+                            || (d.expectedMastery > 0 && d.pendingMastery >= d.expectedMastery)
+                        );
+                        if (auto.restaurant_study_recall === true && readyToRecall) {
                             const rRep = await rpc('recallStudy', { dispatch_id: d.dispatchId }, true).catch(() => null);
                             if (rRep) {
                                 activeCount = Math.max(0, activeCount - 1);
-                                const gained = toNum(rRep?.gain_result?.gained_proficiency) || toNum(d.pendingProficiency);
+                                const gained = toNum(rRep?.gain_result?.gained_proficiency) || toNum(d.pendingMastery);
                                 const hostLabel = friendNames.get(toNum(d.hostGid)) || d.hostName || `好友 ${d.hostGid}`;
                                 log('餐厅', `自动召回偷师「${d.dish?.name || model.dishName(d.recipeId)}」（${hostLabel}，熟练度 +${gained}）`, {
                                     module: 'restaurant', event: 'restaurant_study_recall', result: 'ok', dispatchId: d.dispatchId,
@@ -364,109 +373,7 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                 }
             }
 
-            // 7. 自动领取餐厅任务、分享翻倍、商城免费礼包与活动（开业大吉 / 爆单计划）
-            if (auto.restaurant_task === true) {
-                try {
-                    const taskReply = await rpc('tasks', { global_scene_id: 3 }).catch(() => null);
-                    const tasks = model.mapTasks(taskReply);
-                    const claimable = tasks.filter((t: any) => t.canClaim);
-                    for (const t of claimable) {
-                        const canShareDouble = toNum(t.shareMultiple) > 1;
-                        const cRep = await rpc('claimTask', { id: t.taskId, do_shared: canShareDouble }, true).catch((err: any) => {
-                            log('餐厅', `自动领取${t.groupName}「${t.desc}」失败，原因：${err?.message || err}`, {
-                                module: 'restaurant', event: 'restaurant_task', result: 'error', taskId: t.taskId,
-                            });
-                            return null;
-                        });
-                        if (!cRep) continue;
-                        const got = model.mapItemChanges(cRep?.items || t.rewards || []);
-                        const gotText = got.map((r: any) => `${r.name}×${r.amount}`).join('、');
-                        log('餐厅', `自动领取${t.groupName}「${t.desc}」${canShareDouble ? `（分享翻倍 ×${t.shareMultiple}）` : ''}${gotText ? `：${gotText}` : ''}`, {
-                            module: 'restaurant', event: canShareDouble ? 'restaurant_daily_share' : 'restaurant_task', result: 'ok', taskId: t.taskId,
-                        });
-                    }
-                    // 餐厅商城每日免费礼包（8=礼包商城, 9=特惠商城）
-                    for (const slotType of [8, 9]) {
-                        const mRep = await rpc('mallList', { slot_type: slotType, is_manual_open: true, global_scene_id: 3 }).catch(() => null);
-                        if (!mRep) continue;
-                        const mList = model.mapMallList(mRep, slotType);
-                        for (const p of (mList.products || [])) {
-                            if (p.isFree && p.canBuy && p.priceCount === 0) {
-                                const bRep = await rpc('mallBuy', { goods_id: p.productId, count: 1 }, true).catch(() => null);
-                                if (bRep?.success) {
-                                    const got = model.mapItemChanges(bRep.reward_items || p.rewards || []);
-                                    const gotText = got.map((r: any) => `${r.name}×${r.amount}`).join('、');
-                                    log('餐厅', `自动领取每日免费礼包「${p.name}」${gotText ? `：${gotText}` : ''}`, {
-                                        module: 'restaurant', event: 'restaurant_daily_share', result: 'ok', productId: p.productId,
-                                    });
-                                }
-                            }
-                        }
-                    }
-                } catch (err: any) {
-                    log('餐厅', `自动领取餐厅任务失败，原因：${err?.message || err}`, {
-                        module: 'restaurant', event: 'restaurant_task', result: 'error',
-                    });
-                }
-            }
-
-            if (auto.restaurant_growth_fund === true) {
-                try {
-                    const actReply = await rpc('activityList', { game_scene_id: 3 }).catch(() => null);
-                    const acts = model.mapRestaurantActivities(actReply);
-                    if (acts.opening && (acts.opening.claimableTaskCount > 0 || acts.opening.claimableTierCount > 0)) {
-                        const openingAwards: any[] = [];
-                        let openingClaimed = 0;
-                        for (const t of (acts.opening.tasks || []).filter((x: any) => x.canClaim)) {
-                            const rep = await rpc('activityOperate', { activity_id: t.activityId, operate_type: 82, task_claim: { task_id: t.taskId } }, true).catch(() => null);
-                            if (rep) {
-                                openingClaimed += 1;
-                                openingAwards.push(...model.mapItemChanges(rep?.task_claim?.awards || []));
-                            }
-                        }
-                        for (const tier of (acts.opening.tiers || []).filter((x: any) => x.canClaim)) {
-                            const rep = await rpc('activityOperate', { activity_id: acts.opening.activityId, operate_type: 83, task_tier_claim: { tier_id: tier.tierId } }, true).catch(() => null);
-                            if (rep) {
-                                openingClaimed += 1;
-                                openingAwards.push(...model.mapItemChanges(rep?.task_tier_claim?.awards || []));
-                            }
-                        }
-                        if (openingClaimed > 0) {
-                            const awardText = openingAwards.map((r: any) => `${r.name}×${r.amount}`).join('、');
-                            log('餐厅', `自动领取开业大吉奖励 ${openingClaimed} 项${awardText ? `：${awardText}` : ''}`, {
-                                module: 'restaurant', event: 'restaurant_activity_claim', result: 'ok', count: openingClaimed,
-                            });
-                        }
-                    }
-                    if (acts.battlePass && acts.battlePass.claimableCount > 0) {
-                        const claimedTiers: number[] = [];
-                        const bpAwards: any[] = [];
-                        for (const tierId of (acts.battlePass.claimableTierIds || [])) {
-                            const rep = await rpc('activityOperate', {
-                                activity_id: acts.battlePass.activityId,
-                                operate_type: 76,
-                                growth_fund_claim: { tier_id: tierId },
-                            }, true).catch(() => null);
-                            if (rep) {
-                                claimedTiers.push(tierId);
-                                bpAwards.push(...model.mapItemChanges(rep?.growth_fund_claim?.awards || []));
-                            }
-                        }
-                        if (claimedTiers.length > 0) {
-                            const awardText = bpAwards.map((r: any) => `${r.name}×${r.amount}`).join('、');
-                            log('餐厅', `自动领取爆单计划奖励 ${claimedTiers.length} 档（Lv.${claimedTiers.join('/')}）${awardText ? `：${awardText}` : ''}`, {
-                                module: 'restaurant', event: 'restaurant_growth_fund', result: 'ok', count: claimedTiers.length,
-                            });
-                        }
-                    }
-                } catch (err: any) {
-                    log('餐厅', `自动领取活动奖励失败，原因：${err?.message || err}`, {
-                        module: 'restaurant', event: 'restaurant_growth_fund', result: 'error',
-                    });
-                }
-            }
-
-            // 7.5 自动购摆与升级家具（推进成长任务线，如摆放N张M级桌椅）
+            // 7. 自动购摆与升级家具（先于任务领取执行，以便同一轮内直接领取刚完成的成长任务）
             if (auto.restaurant_auto_furniture === true || auto.restaurant_auto_task_line === true) {
                 try {
                     const FURNITURE_TYPE_BY_NAME: Record<string, number> = {
@@ -596,7 +503,6 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                                             log('餐厅', `自动购买并摆放家具「${pick.name}」`, {
                                                 module: 'restaurant', event: 'restaurant_auto_furniture', result: 'ok', itemId, zoneId, x, y,
                                             });
-                                            // 如果成长任务要求更高等级，尝试立即升级刚摆放的家具
                                             const need = taskNeedByType.get(fType);
                                             if (need && need.level > 1) {
                                                 const newFurn = (Array.isArray(saved?.layout?.furnitures) ? saved.layout.furnitures : [])
@@ -626,6 +532,122 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                 }
             }
 
+            // 8. 自动领取餐厅任务、分享翻倍、商城免费礼包与活动（开业大吉 / 爆单计划）
+            if (auto.restaurant_task === true || auto.restaurant_auto_task_line === true) {
+                try {
+                    const taskReply = await rpc('tasks', { global_scene_id: 3 }).catch(() => null);
+                    const tasks = model.mapTasks(taskReply);
+                    const claimable = tasks.filter((t: any) => t.canClaim);
+                    for (const t of claimable) {
+                        let canShareDouble = toNum(t.shareMultiple) > 1;
+                        let cRep: any = null;
+                        try {
+                            cRep = await rpc('claimTask', { id: t.taskId, do_shared: canShareDouble }, true);
+                        } catch (err: any) {
+                            if (canShareDouble) {
+                                canShareDouble = false;
+                                cRep = await rpc('claimTask', { id: t.taskId, do_shared: false }, true).catch((err2: any) => {
+                                    log('餐厅', `自动领取${t.groupName}「${t.desc}」失败，原因：${err2?.message || err2}`, {
+                                        module: 'restaurant', event: 'restaurant_task', result: 'error', taskId: t.taskId,
+                                    });
+                                    return null;
+                                });
+                            } else {
+                                log('餐厅', `自动领取${t.groupName}「${t.desc}」失败，原因：${err?.message || err}`, {
+                                    module: 'restaurant', event: 'restaurant_task', result: 'error', taskId: t.taskId,
+                                });
+                            }
+                        }
+                        if (!cRep) continue;
+                        const got = model.mapItemChanges(cRep?.items || t.rewards || []);
+                        const gotText = got.map((r: any) => `${r.name}×${r.amount}`).join('、');
+                        log('餐厅', `自动领取${t.groupName}「${t.desc}」${canShareDouble ? `（分享翻倍 ×${t.shareMultiple}）` : ''}${gotText ? `：${gotText}` : ''}`, {
+                            module: 'restaurant', event: canShareDouble ? 'restaurant_daily_share' : 'restaurant_task', result: 'ok', taskId: t.taskId,
+                        });
+                    }
+                    if (auto.restaurant_task === true) {
+                        // 餐厅商城每日免费礼包（8=礼包商城, 9=特惠商城）
+                        for (const slotType of [8, 9]) {
+                            const mRep = await rpc('mallList', { slot_type: slotType, is_manual_open: true, global_scene_id: 3 }).catch(() => null);
+                            if (!mRep) continue;
+                            const mList = model.mapMallList(mRep, slotType);
+                            for (const p of (mList.products || [])) {
+                                if (p.isFree && p.canBuy && p.priceCount === 0) {
+                                    const bRep = await rpc('mallBuy', { goods_id: p.productId, count: 1 }, true).catch(() => null);
+                                    if (bRep?.success) {
+                                        const got = model.mapItemChanges(bRep.reward_items || p.rewards || []);
+                                        const gotText = got.map((r: any) => `${r.name}×${r.amount}`).join('、');
+                                        log('餐厅', `自动领取每日免费礼包「${p.name}」${gotText ? `：${gotText}` : ''}`, {
+                                            module: 'restaurant', event: 'restaurant_daily_share', result: 'ok', productId: p.productId,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (err: any) {
+                    log('餐厅', `自动领取餐厅任务失败，原因：${err?.message || err}`, {
+                        module: 'restaurant', event: 'restaurant_task', result: 'error',
+                    });
+                }
+            }
+
+            if (auto.restaurant_growth_fund === true) {
+                try {
+                    const actReply = await rpc('activityList', { game_scene_id: 3 }).catch(() => null);
+                    const acts = model.mapRestaurantActivities(actReply);
+                    if (acts.opening && (acts.opening.claimableTaskCount > 0 || acts.opening.claimableTierCount > 0)) {
+                        const openingAwards: any[] = [];
+                        let openingClaimed = 0;
+                        for (const t of (acts.opening.tasks || []).filter((x: any) => x.canClaim)) {
+                            const rep = await rpc('activityOperate', { activity_id: t.activityId, operate_type: 82, task_claim: { task_id: t.taskId } }, true).catch(() => null);
+                            if (rep) {
+                                openingClaimed += 1;
+                                openingAwards.push(...model.mapItemChanges(rep?.task_claim?.awards || []));
+                            }
+                        }
+                        for (const tier of (acts.opening.tiers || []).filter((x: any) => x.canClaim)) {
+                            const rep = await rpc('activityOperate', { activity_id: acts.opening.activityId, operate_type: 83, task_tier_claim: { tier_id: tier.tierId } }, true).catch(() => null);
+                            if (rep) {
+                                openingClaimed += 1;
+                                openingAwards.push(...model.mapItemChanges(rep?.task_tier_claim?.awards || []));
+                            }
+                        }
+                        if (openingClaimed > 0) {
+                            const awardText = openingAwards.map((r: any) => `${r.name}×${r.amount}`).join('、');
+                            log('餐厅', `自动领取开业大吉奖励 ${openingClaimed} 项${awardText ? `：${awardText}` : ''}`, {
+                                module: 'restaurant', event: 'restaurant_activity_claim', result: 'ok', count: openingClaimed,
+                            });
+                        }
+                    }
+                    if (acts.battlePass && acts.battlePass.claimableCount > 0) {
+                        const claimedTiers: number[] = [];
+                        const bpAwards: any[] = [];
+                        for (const tierId of (acts.battlePass.claimableTierIds || [])) {
+                            const rep = await rpc('activityOperate', {
+                                activity_id: acts.battlePass.activityId,
+                                operate_type: 76,
+                                growth_fund_claim: { tier_id: tierId },
+                            }, true).catch(() => null);
+                            if (rep) {
+                                claimedTiers.push(tierId);
+                                bpAwards.push(...model.mapItemChanges(rep?.growth_fund_claim?.awards || []));
+                            }
+                        }
+                        if (claimedTiers.length > 0) {
+                            const awardText = bpAwards.map((r: any) => `${r.name}×${r.amount}`).join('、');
+                            log('餐厅', `自动领取爆单计划奖励 ${claimedTiers.length} 档（Lv.${claimedTiers.join('/')}）${awardText ? `：${awardText}` : ''}`, {
+                                module: 'restaurant', event: 'restaurant_growth_fund', result: 'ok', count: claimedTiers.length,
+                            });
+                        }
+                    }
+                } catch (err: any) {
+                    log('餐厅', `自动领取活动奖励失败，原因：${err?.message || err}`, {
+                        module: 'restaurant', event: 'restaurant_growth_fund', result: 'error',
+                    });
+                }
+            }
+
             // 8. 好友餐厅互动（清垃圾 / 蹭饭）
             if (auto.restaurant_friend_enabled === true && (auto.restaurant_friend_clean === true || auto.restaurant_friend_mooch === true)) {
                 try {
@@ -641,7 +663,7 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                                 const trashIds = trashes.map((t: any) => toNum(t?.trash_id)).filter((id: number) => id > 0);
                                 if (trashIds.length > 0) {
                                     const hostLabel = friendNames.get(hostGid) || `好友 ${hostGid}`;
-                                    await rpc('cleanTrash', { host_gid: hostGid, host_type: 0, trash_ids: trashIds }, true).catch(() => {});
+                                    await inFriendRestaurant(hostGid, () => rpc('cleanTrash', { host_gid: hostGid, trash_ids: Buffer.alloc(0) }, true)).catch(() => {});
                                     log('餐厅', `帮「${hostLabel}」清理餐厅垃圾 ${trashIds.length} 处`, {
                                         module: 'restaurant', event: 'restaurant_friend_clean', result: 'ok', hostGid, count: trashIds.length,
                                     });
