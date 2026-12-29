@@ -2,6 +2,7 @@
 import type { Account } from '@/stores/account'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, useTemplateRef } from 'vue'
+import { useRouter } from 'vue-router'
 import api from '@/api'
 import AccountCareerModal from '@/components/AccountCareerModal.vue'
 import AccountModal from '@/components/AccountModal.vue'
@@ -9,6 +10,7 @@ import RemarkModal from '@/components/RemarkModal.vue'
 import { getPlatformClass, getPlatformLabel, useAccountStore } from '@/stores/account'
 import { useStatusStore } from '@/stores/status'
 
+const router = useRouter()
 const accountStore = useAccountStore()
 const statusStore = useStatusStore()
 const { accounts, currentAccount } = storeToRefs(accountStore)
@@ -220,6 +222,11 @@ function closeDropdown() {
   triggerRef.value?.focus({ preventScroll: true })
 }
 
+function goToManageAccounts() {
+  closeDropdown()
+  router.push({ path: '/settings', query: { tab: 'account' } })
+}
+
 function toggleDropdown() {
   if (showAccountDropdown.value) {
     closeDropdown()
@@ -382,15 +389,15 @@ async function handleAccountSaved() {
             <div class="i-carbon-add" />
             <span>添加账号</span>
           </button>
-          <router-link
-            to="/settings"
+          <button
+            type="button"
             class="w-full flex items-center gap-2 px-4 py-2 text-sm transition-colors hover:bg-gray-100/50 dark:hover:bg-gray-700/50"
             :style="{ color: 'var(--theme-primary)' }"
-            @click="closeDropdown"
+            @click="goToManageAccounts"
           >
             <div class="i-carbon-add-alt" />
             <span>管理账号</span>
-          </router-link>
+          </button>
         </div>
       </div>
     </Teleport>

@@ -58,6 +58,14 @@ watch(activeTab, (newTab) => {
   localStorage.setItem('settings-active-tab', newTab)
 })
 
+watch(() => route.query.tab, (rawTab) => {
+  const requested = String(rawTab || '')
+  if (LEGACY_SETTINGS_TABS[requested])
+    activeTab.value = LEGACY_SETTINGS_TABS[requested]
+  else if (SETTINGS_TAB_KEYS.includes(requested as SettingsTabKey))
+    activeTab.value = requested as SettingsTabKey
+})
+
 const tabs = [
   { key: 'account', label: '账号管理', icon: 'i-carbon-user-settings' },
   { key: 'account-config', label: '账号设置', icon: 'i-carbon-settings-adjust' },
