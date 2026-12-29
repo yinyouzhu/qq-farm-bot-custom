@@ -174,6 +174,7 @@ const RESTAURANT_SECTION_ITEMS = [
   { path: '/restaurant?tab=recipes', label: '菜谱', icon: 'i-carbon-book' },
   { path: '/restaurant?tab=warehouse', label: '仓库', icon: 'i-carbon-cube' },
   { path: '/restaurant?tab=mall', label: '商城', icon: 'i-carbon-shopping-cart' },
+  { path: '/restaurant?tab=activities', label: '活动', icon: 'i-carbon-gift' },
   { path: '/restaurant?tab=work', label: '工作', icon: 'i-carbon-user-multiple' },
   { path: '/restaurant?tab=friends', label: '好友', icon: 'i-carbon-user-avatar' },
 ]

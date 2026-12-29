@@ -555,20 +555,31 @@ function mapTasks(root: any): any[] {
 
 function mapBag(reply: any, bagType = 3): any {
     const physical = Array.isArray(reply?.physical_items) ? reply.physical_items : [];
+    const virtual = Array.isArray(reply?.virtual_items) ? reply.virtual_items : [];
+    const legacy = Array.isArray(reply?.item_bag?.items) ? reply.item_bag.items : [];
+    const merged = new Map<number, { itemId: number; name: string; count: number; icon: string; tabId: number }>();
+    for (const x of [...virtual, ...physical, ...legacy]) {
+        const id = num(x?.id ?? x?.item_id);
+        if (id <= 0) continue;
+        const count = num(x?.count);
+        const prev = merged.get(id);
+        if (prev) {
+            prev.count += count;
+        } else {
+            merged.set(id, {
+                itemId: id,
+                name: itemName(id),
+                count,
+                icon: itemIcon(id),
+                tabId: num(x?.tab_id),
+            });
+        }
+    }
     return {
         bagType: num(reply?.global_scene_id) || bagType,
         capacity: num(reply?.max_grid_num),
         usedSlots: num(reply?.curr_grid_num),
-        items: physical.map((x: any) => {
-            const id = num(x.id ?? x.item_id);
-            return {
-                itemId: id,
-                name: itemName(id),
-                count: num(x.count),
-                icon: itemIcon(id),
-                tabId: num(x.tab_id),
-            };
-        }),
+        items: Array.from(merged.values()),
     };
 }
 

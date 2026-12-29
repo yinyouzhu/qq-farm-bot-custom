@@ -38,7 +38,7 @@ async function readSnapshot(view: string = 'overview'): Promise<any> {
     const needBag = view === 'overview' || view === 'recipes' || view === 'personal' || view === 'mall' || view === 'warehouse';
     const needBuild = view === 'personal';
     const needMall = view === 'mall';
-    const needActivities = view === 'overview';
+    const needActivities = view === 'activities';
 
     const recipeResult = needRecipes ? await optional('菜谱进度', () => rpc('recipeAll')) : { ok: true, data: null };
     const employResult = needEmploy ? await optional('员工概览', () => rpc('employOverview')) : { ok: true, data: null };
@@ -46,7 +46,18 @@ async function readSnapshot(view: string = 'overview'): Promise<any> {
     const recordsResult = needEmploy ? await optional('雇佣记录', () => rpc('records')) : { ok: true, data: null };
     const taskResult = needTasks ? await optional('餐厅任务', () => rpc('tasks')) : { ok: true, data: null };
     const studyResult = needStudy ? await optional('偷师进度', () => rpc('studyDispatches')) : { ok: true, data: null };
-    const bagResult = needBag ? await optional('餐厅仓库', () => rpc('bag', { global_scene_id: 3 })) : { ok: true, data: null };
+    let bagResult = needBag ? await optional('餐厅仓库', () => rpc('bag', { global_scene_id: 3 })) : { ok: true, data: null };
+    if (needBag && (!bagResult.ok || (!bagResult.data?.physical_items?.length && !bagResult.data?.virtual_items?.length))) {
+        try {
+            const { getBag } = require('../warehouse');
+            const fallbackBag = await getBag();
+            if (fallbackBag?.item_bag?.items?.length) {
+                bagResult = { ok: true, data: fallbackBag };
+            }
+        } catch {
+            // Ignore fallback bag error.
+        }
+    }
     const buildResult = needBuild ? await optional('装修仓库', () => rpc('buildInventory')) : { ok: true, data: null };
     const limitResult = needBuild ? await optional('装修上限', () => rpc('furnitureLimits')) : { ok: true, data: null };
     const learnersResult = view === 'personal' ? await optional('偷师收益', () => rpc('hostLearners')) : { ok: true, data: null };
