@@ -492,9 +492,11 @@ message RestockDishSlot {
     int64 count = 3;
 }
 
+message RestaurantEmpty {}
+
 message RestockDishRequest {
     RestockDishSlot slot = 1;
-    bool all = 2;
+    RestaurantEmpty all = 2;
 }
 
 message RestockDishReply {

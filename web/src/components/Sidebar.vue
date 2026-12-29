@@ -168,8 +168,29 @@ const navItems = computed(() => {
     }))
 })
 
+const RESTAURANT_SECTION_ITEMS = [
+  { path: '/restaurant?tab=overview', label: '概览', icon: 'i-carbon-dashboard' },
+  { path: '/restaurant?tab=personal', label: '个人', icon: 'i-carbon-sprout' },
+  { path: '/restaurant?tab=recipes', label: '菜谱', icon: 'i-carbon-book' },
+  { path: '/restaurant?tab=warehouse', label: '仓库', icon: 'i-carbon-cube' },
+  { path: '/restaurant?tab=mall', label: '商城', icon: 'i-carbon-shopping-cart' },
+  { path: '/restaurant?tab=work', label: '工作', icon: 'i-carbon-user-multiple' },
+  { path: '/restaurant?tab=friends', label: '好友', icon: 'i-carbon-user-avatar' },
+]
+
 /** 分组只是导航的信息层级，权限和场景过滤仍在 navItems 里完成，不在模板里再判一次。 */
 const navGroups = computed(() => {
+  if (scene.value === 'restaurant') {
+    const groups = MENU_GROUPS.map(group => ({
+      key: group.key as string,
+      label: group.label,
+      items: navItems.value.filter(item => item.group === group.key),
+    })).filter(group => group.items.length)
+    return [
+      { key: 'restaurant-sections', label: '餐厅', items: RESTAURANT_SECTION_ITEMS },
+      ...groups,
+    ]
+  }
   const main = navItems.value.filter(item => !item.group)
   const groups = MENU_GROUPS.map(group => ({
     key: group.key as string,
@@ -202,11 +223,16 @@ const hasActiveMysteryOffer = computed(() => {
 const version = __APP_VERSION__
 
 function isActive(path: string) {
+  if (path.startsWith('/restaurant?tab=')) {
+    const targetTab = path.slice('/restaurant?tab='.length)
+    const currentTab = String(route.query.tab || 'overview')
+    return route.path === '/restaurant' && currentTab === targetTab
+  }
   return route.path === path
 }
 
 watch(
-  () => route.path,
+  () => route.fullPath,
   () => {
     // Close sidebar on route change (mobile only)
     if (window.innerWidth < 1024)

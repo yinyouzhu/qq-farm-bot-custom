@@ -117,6 +117,7 @@ export const menuRoutes: MenuItem[] = [
     path: 'settings',
     name: 'Settings',
     label: '设置',
+    scenes: ['farm', 'ranch', 'restaurant'],
     description: '账号、自动化与系统配置',
     icon: 'i-carbon-settings',
     component: () => import('@/views/Settings.vue'),

@@ -35,7 +35,7 @@ test('餐厅协议按本机客户端 schema 编码创建、补货、雇佣和清
     assert.equal(Number(restock.slot.slot_id), 1);
     assert.equal(Number(restock.slot.dish_id), 1902001);
     assert.equal(Number(restock.slot.count), 40);
-    assert.equal(hex(ns, 'RestockDishRequest', { all: true }), '1001');
+    assert.equal(hex(ns, 'RestockDishRequest', { all: {} }), '1200');
 
     const replace = roundTrip(ns, 'ReplaceDishRequest', { slot_id: 1, dish_id: 1902002 });
     assert.equal(Number(replace.slot_id), 1);

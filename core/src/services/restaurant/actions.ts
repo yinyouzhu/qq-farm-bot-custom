@@ -131,7 +131,7 @@ async function operate(action: string, input: any = {}): Promise<any> {
             if (all) {
                 const targets = slots.filter(s => s.active && s.dishId > 0 && s.maxStock > 0 && s.stock < s.maxStock);
                 if (!targets.length) throw error('RESTAURANT_NOTHING_TO_RESTOCK', '所有菜品库存已满，无需补货');
-                const reply = await rpc('restock', { all: true }, true);
+                const reply = await rpc('restock', { all: {} }, true);
                 costs = snapshotCosts(reply);
                 completed = targets.length;
                 notice = `已一键补货 ${targets.length} 个菜品槽位${costs.length ? `，消耗 ${costText(costs)}` : ''}`;

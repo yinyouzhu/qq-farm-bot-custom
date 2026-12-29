@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
-import SegmentedTabs from '@/components/ui/SegmentedTabs.vue'
 import catalogData from '@/data/restaurantCatalog.json'
 import { getPlatformLabel, useAccountStore } from '@/stores/account'
 import { useRestaurantStore, type RestaurantSection } from '@/stores/restaurant'
@@ -44,11 +44,10 @@ const statusStore = useStatusStore()
 const { status, currentStatusReady } = storeToRefs(statusStore)
 const failedAvatar = ref('')
 
-const section = ref<RestaurantSection>('overview')
-const sectionOptions = TABS.map(tab => ({ value: tab.key, label: tab.label, icon: tab.icon }))
-const sectionModel = computed<string | number>({
-  get: () => section.value,
-  set: value => selectSection(String(value)),
+const route = useRoute()
+const section = computed<RestaurantSection>(() => {
+  const raw = String(route.query.tab || 'overview') as RestaurantSection
+  return TABS.some(item => item.key === raw) ? raw : 'overview'
 })
 const isOnline = computed(() => currentStatusReady.value && !!status.value?.connection?.connected)
 
@@ -236,12 +235,6 @@ onBeforeUnmount(() => {
   restaurant.reset(String(currentAccountId.value || ''))
 })
 
-function selectSection(key: string) {
-  const next = key as RestaurantSection
-  if (next === section.value || busy.value || !TABS.some(item => item.key === next))
-    return
-  section.value = next
-}
 function reload() {
   const id = String(currentAccountId.value || '')
   if (id)
@@ -550,8 +543,6 @@ function markImageFailed(key: string) {
 
 <template>
   <div class="page-stack restaurant-page">
-    <SegmentedTabs v-model="sectionModel" :options="sectionOptions" aria-label="餐厅分区" />
-
     <EmptyState v-if="!currentAccountId" title="请先选择账号" description="在左侧选择账号后查看餐厅" icon="i-carbon-user-avatar" />
 
     <template v-else>
