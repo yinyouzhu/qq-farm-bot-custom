@@ -354,13 +354,17 @@ function mapRecipeOverview(reply: any, restaurantLevel = 1, equippedDishIds: Set
     const recipes = Object.keys(rawMap).map((key: string) => {
         const value = rawMap[key];
         const mapped = mapRecipeProgress(value && value.dish_id !== undefined ? value : { dish_id: key, ...value });
-        if (mapped && equippedDishIds.has(mapped.recipeId) && mapped.status !== 2) {
+        if (mapped && (equippedDishIds.has(mapped.recipeId) || (mapped.cuisineId === 0 && restaurantLevel >= num(mapped.level))) && mapped.status !== 2) {
             mapped.status = 2;
             mapped.statusName = recipeStatusName(2);
             mapped.mastered = true;
             mapped.canResearch = false;
             mapped.canTrial = false;
             mapped.levelLocked = false;
+        } else if (mapped && mapped.cuisineId === 0 && restaurantLevel < num(mapped.level) && mapped.status === 0) {
+            mapped.status = 3;
+            mapped.statusName = recipeStatusName(3);
+            mapped.levelLocked = true;
         }
         return mapped;
     }).filter(Boolean);

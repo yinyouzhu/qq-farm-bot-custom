@@ -171,10 +171,17 @@ const completedRecipes = computed(() => {
   const map = new Map<number, any>()
   for (const p of state.value?.recipes || [])
     map.set(Number(p.recipeId), p)
+  const restLv = Number(state.value?.info?.level || 0)
   return Object.entries(CATALOG.dishes || {}).map(([id, raw]: [string, any]) => {
     const recipeId = Number(id)
     const progress = map.get(recipeId) || null
-    const status = Number(progress?.status ?? 0)
+    let status = Number(progress?.status ?? 0)
+    if (Number(raw?.cuisineId || 0) === 0 && restLv > 0) {
+      if (restLv >= Number(raw?.level || 0))
+        status = 2
+      else if (status === 0)
+        status = 3
+    }
     return {
       ...raw,
       ...(progress || {}),
