@@ -829,7 +829,7 @@ function mapStudyDispatch(d: any, friends: any[] = []): any {
         protectionEndAt: num(d.protection_end_at),
         recallReadyAt: num(d.recall_ready_at),
         tuition: d.tuition ? mapItemChanges([d.tuition])[0] : null,
-        canRecall: status === 1,
+        canRecall: status === 1 || status === 2,
         active: status === 1,
     };
 }

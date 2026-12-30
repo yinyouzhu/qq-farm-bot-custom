@@ -17,6 +17,16 @@ let lastStudySkipMsg = '';
 let lastStudySkipAt = 0;
 let lastReplaceErrMsg = '';
 let lastReplaceErrAt = 0;
+let lastResearchErrMsg = '';
+let lastResearchErrAt = 0;
+
+function logResearchErr(msg: string): void {
+    const now = Date.now();
+    if (msg === lastResearchErrMsg && now - lastResearchErrAt < 10 * 60 * 1000) return;
+    lastResearchErrMsg = msg;
+    lastResearchErrAt = now;
+    log('餐厅', msg, { module: 'restaurant', event: 'restaurant_research', result: 'error' });
+}
 
 function logStudySkip(msg: string, result: 'skip' | 'error' = 'skip'): void {
     const now = Date.now();
@@ -155,10 +165,112 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                 }
             }
 
+            // 1.5 自动研发菜谱与自动替换高利润菜品（先于补货执行，避免旧菜补满后无法替换）
+            let latestSlotsRaw = restaurant?.dish_slots;
+            if (auto.restaurant_auto_research === true || auto.restaurant_auto_replace_dish === true) {
+                try {
+                    let overview = await rpc('recipeAll').catch(() => null);
+                    const restLv = Math.max(1, toNum(restaurant?.profile?.level));
+                    if (overview && auto.restaurant_auto_research === true) {
+                        const mapped = model.mapRecipeOverview(overview, restLv).recipes;
+                        const nowMs = Date.now();
+                        for (const r of mapped) {
+                            if (r.status === 4 && r.researchEndMs > 0 && r.researchEndMs <= nowMs) {
+                                await rpc('researchPopupViewed', { dish_id: r.recipeId }, true).catch(() => null);
+                            }
+                        }
+                        const researchingCount = mapped.filter((r: any) => r.status === 4 && (!r.researchEndMs || r.researchEndMs > nowMs)).length;
+                        if (researchingCount === 0) {
+                            const researchable = mapped
+                                .filter((r: any) => r.status === 1)
+                                .sort((a: any, b: any) => (toNum(b.level) - toNum(a.level)) || (b.recipeId - a.recipeId));
+                            if (researchable.length > 0) {
+                                const dishCfgList: any[] = (() => {
+                                    try { return require(getResourcePath('gameConfig', 'restaurant', 'RSTRestaurantDishConfig.json')); } catch { return []; }
+                                })();
+                                const dishCfgMap = new Map<number, any>(dishCfgList.map((d: any) => [toNum(d?.dish_id), d]));
+                                for (const pick of researchable) {
+                                    try {
+                                        await rpc('research', { dish_id: pick.recipeId }, true);
+                                        lastResearchErrMsg = '';
+                                        log('餐厅', `自动开始研发新菜谱「${pick.name}」`, {
+                                            module: 'restaurant', event: 'restaurant_research', result: 'ok', recipeId: pick.recipeId,
+                                        });
+                                        break;
+                                    } catch (err: any) {
+                                        const errMsg = String(err?.message || err || '');
+                                        const cfg = dishCfgMap.get(pick.recipeId);
+                                        const ingPool = String(cfg?.candidate_ingredients || '').split(/[;,]/).map(toNum).filter((id: number) => id > 0);
+                                        const needCnt = toNum(cfg?.ingredient_count);
+                                        if (needCnt > 0 && ingPool.length >= needCnt && /试做|配方|食材|trial/i.test(errMsg)) {
+                                            try {
+                                                const picked = ingPool.slice(0, needCnt);
+                                                const tRep = await rpc('trial', { dish_id: pick.recipeId, ingredient_ids: picked }, true);
+                                                const matched = !!tRep?.matched;
+                                                log('餐厅', `自动试做「${pick.name}」：${matched ? '配方匹配' : '已记录试做反馈'}`, {
+                                                    module: 'restaurant', event: 'restaurant_trial_recipe', result: 'ok', recipeId: pick.recipeId,
+                                                });
+                                                if (matched) {
+                                                    await rpc('research', { dish_id: pick.recipeId }, true);
+                                                    log('餐厅', `自动开始研发新菜谱「${pick.name}」`, {
+                                                        module: 'restaurant', event: 'restaurant_research', result: 'ok', recipeId: pick.recipeId,
+                                                    });
+                                                    break;
+                                                }
+                                            } catch { /* ignore trial error */ }
+                                        }
+                                        logResearchErr(`自动研发菜谱「${pick.name}」失败，原因：${errMsg}`);
+                                        if (/研发中|进行中/.test(errMsg)) break;
+                                    }
+                                }
+                            }
+                        }
+                        overview = await rpc('recipeAll').catch(() => overview);
+                    }
+                    if (overview && auto.restaurant_auto_replace_dish === true) {
+                        const mapped = model.mapRecipeOverview(overview, restLv).recipes;
+                        const mastered = mapped.filter((r: any) => r.status === 2);
+                        const slots = model.mapSlots(latestSlotsRaw);
+                        const usedIds = new Set(slots.filter((s: any) => s.dishId > 0).map((s: any) => s.dishId));
+                        let replacedAny = false;
+                        for (const slot of slots) {
+                            if (!slot.unlocked) continue;
+                            const targetKind = slot.kindName === '配餐' ? 'side' : 'main';
+                            const candidates = mastered
+                                .filter((r: any) => r.type === targetKind && !usedIds.has(r.recipeId))
+                                .sort((a: any, b: any) => (b.profit - a.profit) || (b.recipeId - a.recipeId));
+                            const best = candidates[0];
+                            if (!best) continue;
+                            const currentRecipe = mastered.find((r: any) => r.recipeId === slot.dishId);
+                            const currentProfit = currentRecipe ? currentRecipe.profit : -1;
+                            if (slot.dishId <= 0 || best.profit > currentProfit) {
+                                try {
+                                    await rpc('replaceDish', { slot_id: slot.slotId, dish_id: best.recipeId }, true);
+                                    usedIds.delete(slot.dishId);
+                                    usedIds.add(best.recipeId);
+                                    replacedAny = true;
+                                    log('餐厅', `自动上架/替换菜槽 #${slot.slotId} 为「${best.name}」`, {
+                                        module: 'restaurant', event: 'restaurant_replace_dish', result: 'ok', slotId: slot.slotId, recipeId: best.recipeId,
+                                    });
+                                } catch (err: any) {
+                                    logReplaceErr(`自动替换菜槽 #${slot.slotId} 为「${best.name}」失败，原因：${err?.message || err}`);
+                                }
+                            }
+                        }
+                        if (replacedAny) {
+                            const refreshed = await rpc('get').catch(() => null);
+                            if (refreshed?.restaurant?.dish_slots) latestSlotsRaw = refreshed.restaurant.dish_slots;
+                        }
+                    }
+                } catch {
+                    // Ignore recipe automation error.
+                }
+            }
+
             // 2. 自动补货
             if (auto.restaurant_restock === true) {
                 try {
-                    const slots = model.mapSlots(restaurant?.dish_slots);
+                    const slots = model.mapSlots(latestSlotsRaw);
                     const needRestock = slots.filter((s: any) => s.active && s.dishId > 0 && s.maxStock > 0 && s.stock < s.maxStock);
                     if (needRestock.length > 0) {
                         const dishList = needRestock.map((s: any) => s.dishName || model.dishName(s.dishId)).filter(Boolean).join('、');
@@ -239,72 +351,6 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                 }
             }
 
-            // 5. 自动研发菜谱与自动替换高利润菜品
-            if (auto.restaurant_auto_research === true || auto.restaurant_auto_replace_dish === true) {
-                try {
-                    let overview = await rpc('recipeAll').catch(() => null);
-                    const restLv = Math.max(1, toNum(restaurant?.profile?.level));
-                    if (overview && auto.restaurant_auto_research === true) {
-                        const mapped = model.mapRecipeOverview(overview, restLv).recipes;
-                        const nowMs = Date.now();
-                        for (const r of mapped) {
-                            if (r.status === 4 && r.researchEndMs > 0 && r.researchEndMs <= nowMs) {
-                                await rpc('researchPopupViewed', { dish_id: r.recipeId }, true).catch(() => null);
-                            }
-                        }
-                        const researchingCount = mapped.filter((r: any) => r.status === 4 && (!r.researchEndMs || r.researchEndMs > nowMs)).length;
-                        if (researchingCount === 0) {
-                            const researchable = mapped.filter((r: any) => r.status === 1);
-                            if (researchable.length > 0) {
-                                const pick = researchable[0];
-                                try {
-                                    await rpc('research', { dish_id: pick.recipeId }, true);
-                                    log('餐厅', `自动开始研发新菜谱「${pick.name}」`, {
-                                        module: 'restaurant', event: 'restaurant_research', result: 'ok', recipeId: pick.recipeId,
-                                    });
-                                } catch (err: any) {
-                                    log('餐厅', `自动研发菜谱「${pick.name}」失败，原因：${err?.message || err}`, {
-                                        module: 'restaurant', event: 'restaurant_research', result: 'error', recipeId: pick.recipeId,
-                                    });
-                                }
-                            }
-                        }
-                        overview = await rpc('recipeAll').catch(() => overview);
-                    }
-                    if (overview && auto.restaurant_auto_replace_dish === true) {
-                        const mapped = model.mapRecipeOverview(overview, restLv).recipes;
-                        const mastered = mapped.filter((r: any) => r.status === 2);
-                        const slots = model.mapSlots(restaurant?.dish_slots);
-                        const usedIds = new Set(slots.filter((s: any) => s.dishId > 0).map((s: any) => s.dishId));
-                        for (const slot of slots) {
-                            if (!slot.unlocked) continue;
-                            const targetKind = slot.kindName === '配餐' ? 'side' : 'main';
-                            const candidates = mastered
-                                .filter((r: any) => r.type === targetKind && !usedIds.has(r.recipeId))
-                                .sort((a: any, b: any) => (b.profit - a.profit) || (b.recipeId - a.recipeId));
-                            const best = candidates[0];
-                            if (!best) continue;
-                            const currentRecipe = mastered.find((r: any) => r.recipeId === slot.dishId);
-                            const currentProfit = currentRecipe ? currentRecipe.profit : -1;
-                            if (slot.dishId <= 0 || best.profit > currentProfit) {
-                                try {
-                                    await rpc('replaceDish', { slot_id: slot.slotId, dish_id: best.recipeId }, true);
-                                    usedIds.delete(slot.dishId);
-                                    usedIds.add(best.recipeId);
-                                    log('餐厅', `自动上架/替换菜槽 #${slot.slotId} 为「${best.name}」`, {
-                                        module: 'restaurant', event: 'restaurant_replace_dish', result: 'ok', slotId: slot.slotId, recipeId: best.recipeId,
-                                    });
-                                } catch (err: any) {
-                                    logReplaceErr(`自动替换菜槽 #${slot.slotId} 为「${best.name}」失败，原因：${err?.message || err}`);
-                                }
-                            }
-                        }
-                    }
-                } catch {
-                    // Ignore recipe automation error.
-                }
-            }
-
             // 6. 自动召回与派遣偷师
             const friendNames = new Map<string, string>();
             for (const f of model.mapFriends()) {
@@ -322,19 +368,23 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                     const nowMs = Date.now();
                     for (const d of dispatches) {
                         if (d.active) activeCount += 1;
-                        const readyToRecall = d.active && (
+                        const readyToRecall = d.status === 2 || (d.status === 1 && (
                             (d.durationSec > 0 && d.remainingSec <= 0)
                             || (d.recallReadyAt > 0 && d.recallReadyAt * 1000 <= nowMs)
                             || (d.expectedMastery > 0 && d.pendingMastery >= d.expectedMastery)
-                        );
+                        ));
                         if (auto.restaurant_study_recall === true && readyToRecall) {
-                            const rRep = await rpc('recallStudy', { dispatch_id: d.dispatchId }, true).catch(() => null);
-                            if (rRep) {
-                                activeCount = Math.max(0, activeCount - 1);
+                            try {
+                                const rRep = await rpc('recallStudy', { dispatch_id: d.dispatchId }, true);
+                                if (d.active) activeCount = Math.max(0, activeCount - 1);
                                 const gained = toNum(rRep?.gain_result?.gained_proficiency) || toNum(d.pendingMastery);
                                 const hostLabel = friendNames.get(gidStr(d.hostGid)) || d.hostName || `好友 ${d.hostGid}`;
                                 log('餐厅', `自动召回偷师「${d.dish?.name || model.dishName(d.recipeId)}」（${hostLabel}，熟练度 +${gained}）`, {
                                     module: 'restaurant', event: 'restaurant_study_recall', result: 'ok', dispatchId: d.dispatchId,
+                                });
+                            } catch (err: any) {
+                                log('餐厅', `自动召回偷师「${d.dish?.name || model.dishName(d.recipeId)}」失败，原因：${err?.message || err}`, {
+                                    module: 'restaurant', event: 'restaurant_study_recall', result: 'error', dispatchId: d.dispatchId,
                                 });
                             }
                         }
