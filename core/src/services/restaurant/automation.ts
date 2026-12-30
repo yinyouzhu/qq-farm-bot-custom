@@ -167,6 +167,7 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
 
             // 1.5 自动研发菜谱与自动替换高利润菜品（先于补货执行，避免旧菜补满后无法替换）
             let latestSlotsRaw = restaurant?.dish_slots;
+            const pendingReplaceSlotIds = new Set<number>();
             if (auto.restaurant_auto_research === true || auto.restaurant_auto_replace_dish === true) {
                 try {
                     let overview = await rpc('recipeAll').catch(() => null);
@@ -238,12 +239,15 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                             const targetKind = slot.kindName === '配餐' ? 'side' : 'main';
                             const candidates = mastered
                                 .filter((r: any) => r.type === targetKind && !usedIds.has(r.recipeId))
-                                .sort((a: any, b: any) => (b.profit - a.profit) || (b.recipeId - a.recipeId));
+                                .sort((a: any, b: any) => (b.profit - a.profit) || (toNum(b.level) - toNum(a.level)) || (b.recipeId - a.recipeId));
                             const best = candidates[0];
                             if (!best) continue;
                             const currentRecipe = mastered.find((r: any) => r.recipeId === slot.dishId);
                             const currentProfit = currentRecipe ? currentRecipe.profit : -1;
-                            if (slot.dishId <= 0 || best.profit > currentProfit) {
+                            const shouldReplace = slot.dishId <= 0
+                                || best.profit > currentProfit
+                                || (best.profit === currentProfit && toNum(best.level) > toNum(currentRecipe?.level));
+                            if (shouldReplace) {
                                 try {
                                     await rpc('replaceDish', { slot_id: slot.slotId, dish_id: best.recipeId }, true);
                                     usedIds.delete(slot.dishId);
@@ -253,6 +257,7 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                                         module: 'restaurant', event: 'restaurant_replace_dish', result: 'ok', slotId: slot.slotId, recipeId: best.recipeId,
                                     });
                                 } catch (err: any) {
+                                    if (slot.stock > 0) pendingReplaceSlotIds.add(slot.slotId);
                                     logReplaceErr(`自动替换菜槽 #${slot.slotId} 为「${best.name}」失败，原因：${err?.message || err}`);
                                 }
                             }
@@ -271,10 +276,17 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
             if (auto.restaurant_restock === true) {
                 try {
                     const slots = model.mapSlots(latestSlotsRaw);
-                    const needRestock = slots.filter((s: any) => s.active && s.dishId > 0 && s.maxStock > 0 && s.stock < s.maxStock);
+                    const needRestock = slots.filter((s: any) =>
+                        s.active && s.dishId > 0 && s.maxStock > 0 && s.stock < s.maxStock && !pendingReplaceSlotIds.has(s.slotId));
                     if (needRestock.length > 0) {
                         const dishList = needRestock.map((s: any) => s.dishName || model.dishName(s.dishId)).filter(Boolean).join('、');
-                        await rpc('restock', { all: {} }, true);
+                        if (pendingReplaceSlotIds.size > 0) {
+                            for (const s of needRestock) {
+                                await rpc('restock', { slot: { slot_id: s.slotId, dish_id: s.dishId, count: s.maxStock - s.stock } }, true);
+                            }
+                        } else {
+                            await rpc('restock', { all: {} }, true);
+                        }
                         log('餐厅', `自动一键补货 ${needRestock.length} 个菜槽${dishList ? `（${dishList}）` : ''}`, {
                             module: 'restaurant', event: 'restaurant_restock', result: 'ok', count: needRestock.length,
                         });
