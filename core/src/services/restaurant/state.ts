@@ -31,14 +31,15 @@ async function readSnapshot(view: string = 'overview'): Promise<any> {
     }
 
     const friends = model.mapFriends();
-    const needRecipes = view === 'overview' || view === 'recipes';
-    const needEmploy = view === 'work';
-    const needTasks = view === 'overview' || view === 'personal';
-    const needStudy = view === 'overview' || view === 'recipes';
-    const needBag = view === 'overview' || view === 'recipes' || view === 'personal' || view === 'mall' || view === 'warehouse';
-    const needBuild = view === 'personal';
+    const isScene = view === 'scene';
+    const needRecipes = view === 'overview' || view === 'recipes' || isScene;
+    const needEmploy = view === 'work' || isScene;
+    const needTasks = view === 'overview' || view === 'personal' || isScene;
+    const needStudy = view === 'overview' || view === 'recipes' || isScene;
+    const needBag = view === 'overview' || view === 'recipes' || view === 'personal' || view === 'mall' || view === 'warehouse' || isScene;
+    const needBuild = view === 'personal' || isScene;
     const needMall = view === 'mall';
-    const needActivities = view === 'activities';
+    const needActivities = view === 'activities' || isScene;
 
     const recipeResult = needRecipes ? await optional('菜谱进度', () => rpc('recipeAll')) : { ok: true, data: null };
     const employResult = needEmploy ? await optional('员工概览', () => rpc('employOverview')) : { ok: true, data: null };

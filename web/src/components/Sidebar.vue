@@ -170,6 +170,7 @@ const navItems = computed(() => {
 
 const RESTAURANT_SECTION_ITEMS = [
   { path: '/restaurant?tab=overview', label: '概览', icon: 'i-carbon-dashboard' },
+  { path: '/restaurant?tab=scene', label: '实景', icon: 'i-carbon-game-console' },
   { path: '/restaurant?tab=personal', label: '个人', icon: 'i-carbon-sprout' },
   { path: '/restaurant?tab=recipes', label: '菜谱', icon: 'i-carbon-book' },
   { path: '/restaurant?tab=warehouse', label: '仓库', icon: 'i-carbon-cube' },

@@ -1,327 +1,466 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 
 const props = defineProps<{
-  snapshot: any
-  actionBusy: string | null
+  state: any
+  busy: boolean
+  masteredRecipes: any[]
 }>()
 
 const emit = defineEmits<{
   action: [name: string, payload?: Record<string, any>]
+  navigate: [tab: string]
 }>()
 
-const showPropsTray = ref(false)
-const useAllProps = ref(true)
-const bagItems = computed<any[]>(() => Array.isArray(props.snapshot?.bagItems) ? props.snapshot.bagItems : [])
-const totalUsableProps = computed(() =>
-  bagItems.value.filter(it => it.canUse).reduce((sum, it) => sum + Number(it.count || 0), 0),
-)
+const selectedFurniture = ref<any>(null)
+const selectedSlot = ref<any>(null)
+const replaceDishId = ref<number | undefined>(undefined)
+const restockQty = ref<string>('')
+const failedImgs = reactive<Record<string, boolean>>({})
 
-const unlockedSlots = computed(() => (props.snapshot?.slots || []).filter((s: any) => s.unlocked))
+const info = computed(() => props.state?.info || {})
+const currencies = computed(() => props.state?.currencies || {})
+const decor = computed(() => props.state?.decor || {})
+const placements = computed<any[]>(() => props.state?.layout?.placements || [])
+const employees = computed<any[]>(() => props.state?.employees || [])
+const slots = computed<any[]>(() => (props.state?.slots || []).filter((s: any) => s.unlocked))
+const orders = computed<any[]>(() => props.state?.orders || [])
+const trashes = computed<any[]>(() => props.state?.social?.trashes || [])
+const dispatches = computed<any[]>(() => (props.state?.studyDispatches || []).filter((d: any) => d.status === 1 || d.status === 2))
+const claimableTasks = computed<any[]>(() => (props.state?.tasks || []).filter((t: any) => t.canClaim))
+const lowStockSlots = computed(() => slots.value.filter(s => s.active && s.dishId > 0 && s.maxStock > 0 && s.stock < s.maxStock))
+const readyOrders = computed(() => orders.value.filter(o => o.ready))
+
+const ZONE_META: Record<number, { name: string, tag: string, bg: string }> = {
+  101: { name: '后厨灶台区', tag: '厨房', bg: 'from-orange-100/90 to-amber-50/90 border-orange-300/80' },
+  103: { name: '出餐传菜区', tag: '出餐', bg: 'from-amber-100/90 to-yellow-50/90 border-amber-300/80' },
+  102: { name: '餐厅用餐大厅', tag: '大厅', bg: 'from-amber-50/95 to-orange-50/85 border-amber-300/80' },
+  107: { name: '学艺偷师区', tag: '学艺', bg: 'from-emerald-50/90 to-teal-50/80 border-emerald-300/70' },
+  105: { name: '东北墙面装饰', tag: '墙面', bg: 'from-stone-100/85 to-amber-50/70 border-stone-300/70' },
+  106: { name: '西北墙面装饰', tag: '墙面', bg: 'from-stone-100/85 to-amber-50/70 border-stone-300/70' },
+}
+
+const zoneSections = computed(() => {
+  const order = [101, 103, 102, 107, 105, 106]
+  const grouped = new Map<number, any[]>()
+  for (const z of order) grouped.set(z, [])
+  for (const p of placements.value) {
+    const zId = Number(p.pos?.zoneId || 102)
+    if (!grouped.has(zId)) grouped.set(zId, [])
+    grouped.get(zId)!.push(p)
+  }
+  return Array.from(grouped.entries())
+    .filter(([zId, items]) => items.length > 0 || [101, 102, 103, 107].includes(zId))
+    .map(([zId, items]) => ({
+      zoneId: zId,
+      ...(ZONE_META[zId] || { name: `区域 ${zId}`, tag: '场地', bg: 'from-amber-50 to-orange-50 border-amber-200' }),
+      items: items.slice().sort((a, b) => (Number(a.pos?.y || 0) - Number(b.pos?.y || 0)) || (Number(a.pos?.x || 0) - Number(b.pos?.x || 0))),
+    }))
+})
+
 const ordersByPlace = computed(() => {
   const map = new Map<number, any>()
-  for (const o of (props.snapshot?.openOrders || [])) {
-    map.set(Number(o.placeId), o)
-  }
+  for (const o of orders.value) map.set(Number(o.placeId), o)
   return map
 })
 
-const tables = computed<any[]>(() => Array.isArray(props.snapshot?.layout?.tables) ? props.snapshot.layout.tables : [])
-
-const seatIds = computed(() => {
-  const maxFromOrders = Math.max(4, tables.value.length, ...Array.from(ordersByPlace.value.keys()))
-  return Array.from({ length: maxFromOrders }, (_, i) => i + 1)
+const tableIndexMap = computed(() => {
+  const tables = placements.value.filter(p => String(p.furnitureType) === '桌椅' || String(p.itemId).startsWith('1801'))
+  return new Map(tables.map((t, idx) => [Number(t.instanceId), idx + 1]))
 })
 
-function tableForSeat(seatId: number) {
-  return tables.value[seatId - 1] || null
+function orderForPlacement(p: any) {
+  const seatNo = tableIndexMap.value.get(Number(p.instanceId))
+  return seatNo ? ordersByPlace.value.get(seatNo) || null : null
 }
 
-const jobLabel = (job: number) => {
-  if (job === 1) return '厨师'
-  if (job === 2) return '服务员'
-  if (job === 3) return '收银员'
-  return `岗位 ${job}`
+function furnitureImg(p: any) {
+  const id = Number(p.skinId || p.itemId || p.furnitureCfgId)
+  return `/restaurant-assets/furniture/${id}.png`
 }
 
-function formatRemain(ms: number) {
-  if (!ms) return '-'
-  const diffSec = Math.max(0, Math.floor((ms - Date.now()) / 1000))
-  if (diffSec === 0) return '可结算'
-  const m = Math.floor(diffSec / 60)
-  const s = diffSec % 60
-  return m > 0 ? `${m}分${s}秒` : `${s}秒`
+function dishImg(dishId: number) {
+  return `/restaurant-assets/dishes/${dishId}.png`
+}
+
+function fmt(n: any) {
+  const v = Number(n || 0)
+  return Number.isFinite(v) ? v.toLocaleString('zh-CN') : '0'
+}
+
+function selectPlacement(p: any) {
+  selectedFurniture.value = p
+  selectedSlot.value = null
+}
+
+function openSlotEditor(slot: any) {
+  selectedSlot.value = slot
+  selectedFurniture.value = null
+  replaceDishId.value = slot.dishId > 0 ? slot.dishId : undefined
+  restockQty.value = slot.maxStock > slot.stock ? String(slot.maxStock - slot.stock) : ''
+}
+
+const slotMasteredChoices = computed(() => {
+  if (!selectedSlot.value) return []
+  const kind = Number(selectedSlot.value.kind)
+  return (props.masteredRecipes || [])
+    .filter((r: any) => Number(r.type === 'side' ? 2 : 1) === kind)
+    .slice()
+    .sort((a: any, b: any) => (Number(b.level) || 1) - (Number(a.level) || 1) || (Number(b.profit) || 0) - (Number(a.profit) || 0))
+})
+
+function moveSelected(dx: number, dy: number) {
+  const p = selectedFurniture.value
+  if (!p) return
+  const nextX = Math.max(0, Math.min(24, Number(p.pos?.x || 0) + dx))
+  const nextY = Math.max(0, Math.min(24, Number(p.pos?.y || 0) + dy))
+  emit('action', 'saveLayout', {
+    placements: [{
+      instanceId: p.instanceId,
+      itemId: p.itemId,
+      placement: {
+        zone_id: Number(p.pos?.zoneId || 102),
+        position_x: nextX,
+        position_y: nextY,
+        direction: Number(p.pos?.direction || 1),
+      },
+    }],
+    view: 'scene',
+  })
+  selectedFurniture.value = null
+}
+
+function upgradeSelected() {
+  const p = selectedFurniture.value
+  if (!p?.instanceId) return
+  emit('action', 'upgradeFurniture', { instanceId: p.instanceId, view: 'scene' })
+  selectedFurniture.value = null
+}
+
+function toggleEmployeeJob(emp: any) {
+  const targetId = Number(emp.employmentId || emp.instanceId || emp.id || 0)
+  if (!targetId) return
+  const nextJob = Number(emp.role) === 1 ? 2 : 1
+  emit('action', 'changeStaffJob', { employmentId: targetId, job: nextJob, view: 'scene' })
+}
+
+function submitSlotRestock() {
+  if (!selectedSlot.value) return
+  const count = Number(restockQty.value)
+  emit('action', 'restock', {
+    slotId: selectedSlot.value.slotId,
+    count: Number.isFinite(count) && count > 0 ? count : undefined,
+    view: 'scene',
+  })
+  selectedSlot.value = null
+}
+
+function submitSlotReplace() {
+  if (!selectedSlot.value || !replaceDishId.value) return
+  emit('action', 'replaceDish', { slotId: selectedSlot.value.slotId, dishId: Number(replaceDishId.value), view: 'scene' })
+  selectedSlot.value = null
+}
+
+function settleAllReadyOrders() {
+  for (const o of readyOrders.value) {
+    emit('action', 'processOrders', { placeId: o.placeId, clientOrderId: o.orderId, view: 'scene' })
+  }
 }
 </script>
 
 <template>
-  <div class="restaurant-stage relative overflow-hidden border border-amber-200/80 rounded-2xl bg-gradient-to-br from-amber-50 via-orange-50/70 to-amber-100/60 p-4 shadow-sm dark:border-amber-900/40 dark:from-gray-900 dark:via-amber-950/20 dark:to-gray-900">
-    <!-- 顶部餐厅招牌与环境状态 -->
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/70 pb-3 dark:border-amber-900/40">
-      <div class="flex items-center gap-2.5">
-        <div class="h-10 w-10 flex items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
-          <div class="i-carbon-restaurant text-xl" />
+  <div class="game-stage">
+    <!-- 顶部游戏 HUD -->
+    <header class="hud-bar">
+      <div class="hud-profile">
+        <div class="hud-badge">
+          <img v-if="!failedImgs['cuisine']" src="/restaurant-assets/ui/cuisine-chuan.png" alt="" @error="failedImgs['cuisine'] = true">
+          <span v-else class="i-carbon-restaurant text-xl text-amber-700" />
         </div>
         <div>
-          <div class="flex items-center gap-2">
-            <span class="text-base font-bold text-gray-900 dark:text-gray-100">
-              {{ snapshot.profile?.name || '我的餐厅' }}
-            </span>
-            <span class="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
-              Lv.{{ snapshot.profile?.level ?? 0 }}
-            </span>
-            <span v-if="snapshot.expansion" class="rounded-full bg-white/80 px-2 py-0.5 text-xs text-gray-600 dark:bg-gray-800 dark:text-gray-300">
-              场地 {{ snapshot.expansion.x }}×{{ snapshot.expansion.y }}
-            </span>
+          <div class="hud-title">
+            <strong>{{ info.name || '我的餐厅' }}</strong>
+            <span class="hud-lv">Lv.{{ info.level || 1 }}</span>
+            <span class="hud-cuisine">{{ state?.cuisineName || '川菜' }}</span>
           </div>
-          <div class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-            经验 {{ snapshot.profile?.exp ?? 0 }} · 布局 #{{ snapshot.layout?.layoutId || 1 }}
-            <template v-if="snapshot.offlineSettlement">
-              · 上次离线收益：金币 +{{ snapshot.offlineSettlement.coin }} / 经验 +{{ snapshot.offlineSettlement.exp }}
-            </template>
+          <div class="hud-sub">
+            <span>装修 Lv.{{ decor.level || 1 }}（{{ fmt(decor.score) }} 分）</span>
+            <span v-if="state?.expansion">· 场地 {{ state.expansion.x }}×{{ state.expansion.y }}</span>
           </div>
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2 text-xs">
-        <button
-          v-if="(snapshot.trashes?.length || 0) > 0"
-          type="button"
-          class="flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-1 text-rose-700 font-medium transition hover:bg-rose-200 dark:bg-rose-900/40 dark:text-rose-300"
-          :disabled="!!actionBusy"
-          @click="emit('action', 'cleanTrash')"
-        >
-          <div class="i-carbon-trash-can" />
-          地面垃圾 {{ snapshot.trashes.length }} 处（点击清理）
-        </button>
-        <button
-          v-if="(snapshot.socialItems?.length || 0) > 0"
-          type="button"
-          class="flex items-center gap-1 rounded-full bg-purple-100 px-2.5 py-1 text-purple-700 font-medium transition hover:bg-purple-200 dark:bg-purple-900/40 dark:text-purple-300"
-          :disabled="!!actionBusy"
-          @click="emit('action', 'cleanSocialItems')"
-        >
-          <div class="i-carbon-warning" />
-          捣乱道具 {{ snapshot.socialItems.length }} 个（点击清理）
-        </button>
-        <button
-          v-if="(snapshot.hostLearners?.length || 0) > 0"
-          type="button"
-          class="flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-amber-800 font-medium transition hover:bg-amber-200 dark:bg-amber-900/40 dark:text-amber-300"
-          :disabled="!!actionBusy"
-          @click="emit('action', 'evictLearner')"
-        >
-          <div class="i-carbon-user-follow" />
-          偷师访客 {{ snapshot.hostLearners.length }} 位（点击驱赶）
-        </button>
+      <div class="hud-currencies">
+        <div class="currency-pill" title="美食金币">
+          <img src="/restaurant-assets/items/1034.png" alt="美食金币">
+          <b>{{ fmt(currencies.foodCoin) }}</b>
+        </div>
+        <div class="currency-pill" title="厨神券">
+          <img src="/restaurant-assets/items/1036.png" alt="厨神券">
+          <b>{{ fmt(currencies.chefTicket) }}</b>
+        </div>
+        <div class="currency-pill" title="钻石">
+          <span class="text-sky-500">💎</span>
+          <b>{{ fmt(currencies.diamond) }}</b>
+        </div>
       </div>
+
+      <div class="hud-nav">
+        <button type="button" class="hud-btn" @click="emit('navigate', 'recipes')">菜谱</button>
+        <button type="button" class="hud-btn" @click="emit('navigate', 'mall')">商城</button>
+        <button type="button" class="hud-btn" @click="emit('navigate', 'activities')">活动</button>
+        <button type="button" class="hud-btn" @click="emit('navigate', 'friends')">好友</button>
+        <button type="button" class="hud-btn" @click="emit('navigate', 'logs')">日志</button>
+      </div>
+    </header>
+
+    <!-- 场景内即时气泡待办 -->
+    <div v-if="trashes.length || readyOrders.length || claimableTasks.length || dispatches.some(d => d.canRecall)" class="bubble-strip">
+      <button v-if="trashes.length" type="button" class="scene-bubble scene-bubble--rose" :disabled="busy" @click="emit('action', 'cleanTrash', { view: 'scene' })">
+        <img src="/restaurant-assets/ui/icon-clean.png" alt="" class="w-4 h-4 object-contain">
+        清理地面垃圾 {{ trashes.length }} 处
+      </button>
+      <button v-if="readyOrders.length" type="button" class="scene-bubble scene-bubble--green" :disabled="busy" @click="settleAllReadyOrders">
+        🍽️ 结算完成订单 {{ readyOrders.length }} 单
+      </button>
+      <button v-if="claimableTasks.length" type="button" class="scene-bubble scene-bubble--amber" :disabled="busy" @click="emit('action', 'claimTask', { taskId: claimableTasks[0].taskId, doShared: claimableTasks[0].shareMultiple > 1, view: 'scene' })">
+        🎁 领取任务奖励（{{ claimableTasks.length }}）
+      </button>
+      <button v-for="d in dispatches.filter(x => x.status === 2)" :key="`rc-${d.dispatchId}`" type="button" class="scene-bubble scene-bubble--blue" :disabled="busy" @click="emit('action', 'recallStudy', { dispatchId: d.dispatchId, view: 'scene' })">
+        🎓 召回偷师「{{ d.dish?.name }}」
+      </button>
     </div>
 
-    <!-- 餐厅主平面图：左侧出菜台 + 中央餐桌区 + 右侧员工与偷师 -->
-    <div class="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,280px)_minmax(0,1fr)_minmax(0,240px)]">
-      <!-- 出菜台（菜槽） -->
-      <div class="min-w-0 rounded-xl border border-amber-200/80 bg-white/80 p-3 dark:border-amber-900/40 dark:bg-gray-900/70">
-        <div class="mb-2 flex items-center justify-between gap-2 text-xs font-semibold text-gray-700 dark:text-gray-200">
-          <span class="flex items-center gap-1 whitespace-nowrap">
-            <div class="i-carbon-oven text-amber-600" />
-            出菜台（{{ unlockedSlots.length }} 槽）
-          </span>
-          <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy" @click="emit('action', 'restock')">
-            全补满
-          </BaseButton>
-        </div>
-        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-1">
-          <div
-            v-for="slot in unlockedSlots"
-            :key="`${slot.kind}-${slot.slotId}`"
-            class="min-w-0 rounded-lg border p-2.5 text-xs transition"
-            :class="slot.remaining === 0 ? 'border-rose-300 bg-rose-50/70 dark:border-rose-800 dark:bg-rose-950/20' : 'border-amber-100 bg-amber-50/40 dark:border-gray-700 dark:bg-gray-800/60'"
-          >
-            <div class="flex items-center justify-between gap-2 font-medium text-gray-800 dark:text-gray-200">
-              <span class="shrink-0 whitespace-nowrap">{{ slot.kind === 'main' ? '主菜' : '副菜' }} #{{ slot.slotId }}</span>
-              <span class="truncate text-[11px] text-gray-500">{{ slot.dishId > 0 ? (slot.dishName || `#${slot.dishId}`) : '空' }}</span>
-            </div>
-            <div class="mt-1 flex items-center justify-between text-[11px] text-gray-500">
-              <span>{{ slot.remaining }}/{{ slot.capacity }}</span>
-              <button
-                v-if="slot.remaining < slot.capacity && slot.dishId > 0"
-                type="button"
-                class="text-amber-600 font-medium hover:underline dark:text-amber-400"
-                :disabled="!!actionBusy"
-                @click="emit('action', 'restockSlot', { slotId: slot.slotId, dishId: slot.dishId, count: Math.max(1, slot.capacity - slot.remaining) })"
-              >
-                补满
-              </button>
-            </div>
-            <div class="mt-1 h-1 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700">
-              <div
-                class="h-full rounded-full transition-all"
-                :class="slot.remaining === 0 ? 'bg-rose-500' : 'bg-emerald-500'"
-                :style="{ width: `${slot.capacity > 0 ? Math.min(100, Math.round((slot.remaining / slot.capacity) * 100)) : 0}%` }"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 用餐大厅（餐桌映射） -->
-      <div class="min-w-0 rounded-xl border border-amber-200/80 bg-white/80 p-3 dark:border-amber-900/40 dark:bg-gray-900/70">
-        <div class="mb-2 flex items-center justify-between text-xs font-semibold text-gray-700 dark:text-gray-200">
-          <span class="flex items-center gap-1">
-            <div class="i-carbon-cafe text-amber-600" />
-            用餐大厅（共 {{ seatIds.length }} 桌 · 进行中 {{ snapshot.openOrders?.length || 0 }} 桌）
-          </span>
-          <BaseButton size="sm" variant="secondary" :disabled="!!actionBusy" @click="emit('action', 'processOrders')">
-            一键结算
-          </BaseButton>
-        </div>
-        <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-2">
-          <div
-            v-for="seatId in seatIds"
-            :key="seatId"
-            class="relative flex flex-col justify-between rounded-xl border p-3 text-xs transition"
-            :class="ordersByPlace.get(seatId)?.ready
-              ? 'border-emerald-300 bg-emerald-50/70 dark:border-emerald-800 dark:bg-emerald-950/20'
-              : ordersByPlace.get(seatId)
-                ? 'border-amber-200 bg-amber-50/50 dark:border-amber-800/50 dark:bg-amber-950/15'
-                : 'border-dashed border-gray-300 bg-gray-50/50 dark:border-gray-700 dark:bg-gray-800/30'"
-          >
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-1.5">
-                <span class="font-semibold text-gray-800 dark:text-gray-200">桌位 {{ seatId }}</span>
-                <span
-                  v-if="tableForSeat(seatId)"
-                  class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300"
-                >
-                  Lv.{{ tableForSeat(seatId).level }}
-                </span>
-              </div>
-              <span
-                v-if="ordersByPlace.get(seatId)"
-                class="rounded px-1.5 py-0.5 text-[11px] font-medium"
-                :class="ordersByPlace.get(seatId).ready ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'"
-              >
-                {{ formatRemain(ordersByPlace.get(seatId).checkoutAtMs) }}
-              </span>
-              <span v-else class="text-[11px] text-gray-400">空座</span>
-            </div>
-
-            <div v-if="ordersByPlace.get(seatId)" class="mt-2 space-y-0.5 text-[11px] text-gray-600 dark:text-gray-300">
-              <div>订单 #{{ ordersByPlace.get(seatId).orderId }}</div>
-              <div class="truncate text-gray-500 dark:text-gray-400">
-                主菜: {{ ordersByPlace.get(seatId).mainDishName || (ordersByPlace.get(seatId).mainDishId ? `#${ordersByPlace.get(seatId).mainDishId}` : '-') }} · 配菜: {{ ordersByPlace.get(seatId).sideDishName || (ordersByPlace.get(seatId).sideDishId ? `#${ordersByPlace.get(seatId).sideDishId}` : '-') }}
-              </div>
-            </div>
-            <div v-else class="mt-2 flex items-center justify-between">
-              <span class="text-[11px] text-gray-400">等待客人</span>
-              <button
-                type="button"
-                class="rounded bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 hover:bg-amber-500/25 dark:text-amber-300"
-                :disabled="!!actionBusy"
-                @click="emit('action', 'placeOrders', { placeIds: [seatId] })"
-              >
-                接待
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 员工岗位与偷师状态 -->
-      <div class="min-w-0 rounded-xl border border-amber-200/80 bg-white/80 p-3 dark:border-amber-900/40 dark:bg-gray-900/70">
-        <div class="mb-2 flex items-center justify-between text-xs font-semibold text-gray-700 dark:text-gray-200">
-          <span class="flex items-center gap-1">
-            <div class="i-carbon-user-avatar text-amber-600" />
-            在岗员工（{{ snapshot.staffs?.length || 0 }}/{{ snapshot.employerState?.maxStaffs || 0 }}）
-          </span>
-        </div>
-        <div class="space-y-1.5">
-          <div v-if="!snapshot.staffs?.length" class="py-3 text-center text-xs text-gray-400">
-            暂无在岗员工
-          </div>
-          <div
-            v-for="s in snapshot.staffs"
-            :key="s.staffId"
-            class="flex items-center justify-between rounded-lg border border-gray-200/80 bg-gray-50/70 px-2.5 py-1.5 text-xs dark:border-gray-700 dark:bg-gray-800/50"
-          >
-            <div>
-              <div class="font-medium text-gray-800 dark:text-gray-200">
-                {{ jobLabel(s.job) }} #{{ s.cfgId || s.staffId }}
-              </div>
-              <div class="text-[11px] text-gray-400">
-                {{ s.employmentId > 0 ? '好友雇佣' : '系统员工' }}
-              </div>
-            </div>
-            <span class="h-2 w-2 rounded-full bg-emerald-500" title="在岗工作" />
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- 底部：魔法帽餐厅道具入口与弹窗托盘 -->
-    <div class="mt-3 border-t border-amber-200/70 pt-3 dark:border-amber-900/40">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="button"
-          class="inline-flex items-center gap-2 rounded-full border border-amber-300/90 bg-white/90 px-3 py-1.5 text-xs font-medium text-amber-800 shadow-sm transition hover:bg-amber-100/70 dark:border-amber-700/60 dark:bg-gray-900/80 dark:text-amber-300"
-          @click="showPropsTray = !showPropsTray"
+    <!-- 主舞台：餐厅实景分区网格 + 员工/偷师 -->
+    <div class="stage-grid">
+      <div class="floor-canvas">
+        <div
+          v-for="zone in zoneSections"
+          :key="zone.zoneId"
+          class="zone-box bg-gradient-to-br"
+          :class="zone.bg"
         >
-          <span class="i-carbon-magic-wand-filled text-sm text-amber-600" />
-          <span>餐厅道具（魔法帽）</span>
-          <span
-            v-if="totalUsableProps > 0"
-            class="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white"
-          >
-            {{ totalUsableProps }}
-          </span>
-          <span class="text-[11px] text-gray-400">{{ showPropsTray ? '收起' : '展开' }}</span>
-        </button>
-
-        <label v-if="showPropsTray" class="inline-flex cursor-pointer items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300">
-          <input v-model="useAllProps" type="checkbox" class="rounded border-gray-300 text-amber-600 focus:ring-amber-500">
-          <span>一键使用（全部数量）</span>
-        </label>
-      </div>
-
-      <div
-        v-if="showPropsTray"
-        class="mt-2.5 rounded-xl border border-amber-200/80 bg-white/90 p-3 shadow-sm dark:border-amber-900/40 dark:bg-gray-900/80"
-      >
-        <div v-if="!bagItems.length" class="py-3 text-center text-xs text-gray-400">
-          背包暂无可用餐厅道具（可在「礼包商城」购买或每日分享获取外卖道具）
-        </div>
-        <div v-else class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          <div
-            v-for="item in bagItems"
-            :key="item.id"
-            class="flex items-center justify-between gap-2 rounded-lg border border-amber-200/70 bg-amber-50/50 px-3 py-2 text-xs dark:border-amber-900/30 dark:bg-amber-950/20"
-          >
-            <div class="min-w-0">
-              <div class="flex items-center gap-1.5 font-semibold text-gray-800 dark:text-gray-100">
-                <span class="truncate">{{ item.name }}</span>
-                <span class="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
-                  ×{{ item.count }}
-                </span>
-              </div>
-              <div v-if="item.desc" class="mt-0.5 truncate text-[11px] text-gray-500 dark:text-gray-400" :title="item.desc">
-                {{ item.desc }}
-              </div>
-            </div>
-            <BaseButton
-              v-if="item.canUse"
-              size="sm"
-              variant="primary"
-              :disabled="!!actionBusy || item.count <= 0"
-              :loading="actionBusy === 'useRestaurantItem'"
-              @click="emit('action', 'useRestaurantItem', { itemId: item.id, count: useAllProps ? item.count : 1, useAll: useAllProps })"
+          <div class="zone-box__head">
+            <span class="zone-tag">{{ zone.tag }}</span>
+            <b>{{ zone.name }}</b>
+            <small>{{ zone.items.length }} 件</small>
+          </div>
+          <div v-if="!zone.items.length" class="zone-empty">暂无摆放家具</div>
+          <div v-else class="furn-tiles">
+            <button
+              v-for="p in zone.items"
+              :key="p.instanceId"
+              type="button"
+              class="furn-tile"
+              :class="{ 'is-selected': selectedFurniture?.instanceId === p.instanceId }"
+              @click="selectPlacement(p)"
             >
-              {{ useAllProps ? '一键使用' : '使用 1 个' }}
-            </BaseButton>
-            <span v-else class="shrink-0 text-[11px] text-gray-400">背包持有</span>
+              <span class="furn-tile__lv">Lv.{{ p.level || 1 }}</span>
+              <img
+                v-if="!failedImgs[`f-${p.skinId || p.itemId}`]"
+                :src="furnitureImg(p)"
+                :alt="p.furnitureName"
+                class="furn-tile__img"
+                @error="failedImgs[`f-${p.skinId || p.itemId}`] = true"
+              >
+              <span v-else class="furn-tile__fallback">🪑</span>
+              <span class="furn-tile__name">{{ p.furnitureName }}</span>
+              <span class="furn-tile__coord">({{ p.pos?.x ?? 0 }},{{ p.pos?.y ?? 0 }})</span>
+              <span v-if="orderForPlacement(p)" class="furn-tile__order" :class="orderForPlacement(p).ready ? 'is-ready' : ''">
+                {{ orderForPlacement(p).ready ? '可结算' : orderForPlacement(p).mainDishName }}
+              </span>
+            </button>
           </div>
+        </div>
+      </div>
+
+      <!-- 右侧：员工岗位 & 偷师位 -->
+      <aside class="side-dock">
+        <div class="dock-card">
+          <div class="dock-card__head">
+            <b>👨‍🍳 在岗员工（{{ employees.length }}）</b>
+            <button type="button" class="link-btn" @click="emit('navigate', 'work')">管理</button>
+          </div>
+          <div v-if="!employees.length" class="dock-empty">暂无员工</div>
+          <div v-else class="dock-list">
+            <button
+              v-for="emp in employees"
+              :key="emp.employmentId || emp.staffCfgId"
+              type="button"
+              class="staff-pill"
+              :disabled="busy"
+              title="点击切换厨师/服务员"
+              @click="toggleEmployeeJob(emp)"
+            >
+              <span class="staff-pill__role" :class="emp.role === 1 ? 'is-chef' : 'is-waiter'">{{ emp.roleName }}</span>
+              <span class="staff-pill__name">{{ emp.name }}</span>
+              <span class="staff-pill__swap">换岗 ⇄</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="dock-card">
+          <div class="dock-card__head">
+            <b>🎓 偷师派遣（{{ dispatches.length }}）</b>
+            <button type="button" class="link-btn" @click="emit('navigate', 'friends')">去派遣</button>
+          </div>
+          <div v-if="!dispatches.length" class="dock-empty">当前空闲，可去好友餐厅偷师</div>
+          <div v-else class="dock-list">
+            <div v-for="d in dispatches" :key="d.dispatchId" class="study-pill">
+              <img v-if="d.dish?.icon" :src="d.dish.icon" :alt="d.dish.name" class="w-8 h-8 rounded-lg object-contain bg-white p-0.5">
+              <div class="min-w-0 flex-1">
+                <div class="truncate text-xs font-semibold text-amber-950">{{ d.dish?.name }}</div>
+                <div class="truncate text-[11px] text-amber-700">{{ d.hostName }} · {{ d.status === 2 ? '已完成' : '偷师中' }}</div>
+              </div>
+              <BaseButton size="sm" variant="secondary" class="!h-7 !px-2 text-xs" :loading="busy" @click="emit('action', 'recallStudy', { dispatchId: d.dispatchId, view: 'scene' })">
+                召回
+              </BaseButton>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- 底部：热菜出餐吧台（可点击补货/换菜） -->
+    <section class="counter-bar">
+      <div class="counter-bar__head">
+        <b>🍲 出餐吧台（点击菜槽可补货或更换菜谱）</b>
+        <BaseButton size="sm" variant="primary" :loading="busy" :disabled="!lowStockSlots.length" @click="emit('action', 'restock', { all: true, view: 'scene' })">
+          一键全部补满
+        </BaseButton>
+      </div>
+      <div class="counter-slots">
+        <button
+          v-for="slot in slots"
+          :key="slot.slotId"
+          type="button"
+          class="counter-slot"
+          :class="{ 'is-empty': !slot.dishId || slot.stock === 0, 'is-selected': selectedSlot?.slotId === slot.slotId }"
+          @click="openSlotEditor(slot)"
+        >
+          <span class="counter-slot__kind">{{ slot.kindName }}</span>
+          <img v-if="slot.dishId && !failedImgs[`d-${slot.dishId}`]" :src="dishImg(slot.dishId)" :alt="slot.dishName" class="counter-slot__img" @error="failedImgs[`d-${slot.dishId}`] = true">
+          <span v-else class="counter-slot__placeholder">🍽️</span>
+          <strong class="counter-slot__name">{{ slot.dishName }}</strong>
+          <span class="counter-slot__stock">{{ slot.stock }}/{{ slot.maxStock }}</span>
+          <div class="counter-slot__bar"><div :style="{ width: `${slot.maxStock ? Math.min(100, slot.stock / slot.maxStock * 100) : 0}%` }" /></div>
+        </button>
+      </div>
+    </section>
+
+    <!-- 家具操作浮层 -->
+    <div v-if="selectedFurniture" class="scene-modal" @click.self="selectedFurniture = null">
+      <div class="scene-modal__panel">
+        <div class="flex items-center gap-3">
+          <img :src="furnitureImg(selectedFurniture)" :alt="selectedFurniture.furnitureName" class="h-14 w-14 rounded-xl bg-amber-50 object-contain p-1">
+          <div class="flex-1">
+            <h4 class="m-0 text-base font-bold text-amber-950">{{ selectedFurniture.furnitureName }}</h4>
+            <div class="text-xs text-amber-700">{{ selectedFurniture.furnitureType }} · Lv.{{ selectedFurniture.level || 1 }} · 坐标 ({{ selectedFurniture.pos?.x ?? 0 }}, {{ selectedFurniture.pos?.y ?? 0 }})</div>
+          </div>
+          <button type="button" class="link-btn" @click="selectedFurniture = null">关闭</button>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 pt-2">
+          <BaseButton variant="primary" size="sm" :loading="busy" @click="upgradeSelected">升级家具</BaseButton>
+          <BaseButton variant="secondary" size="sm" :loading="busy" @click="moveSelected(0, -1)">上移</BaseButton>
+          <BaseButton variant="secondary" size="sm" :loading="busy" @click="moveSelected(0, 1)">下移</BaseButton>
+          <BaseButton variant="secondary" size="sm" :loading="busy" @click="moveSelected(-1, 0)">左移</BaseButton>
+          <BaseButton variant="secondary" size="sm" :loading="busy" @click="moveSelected(1, 0)">右移</BaseButton>
+        </div>
+      </div>
+    </div>
+
+    <!-- 菜槽操作浮层 -->
+    <div v-if="selectedSlot" class="scene-modal" @click.self="selectedSlot = null">
+      <div class="scene-modal__panel">
+        <div class="flex items-center justify-between gap-2">
+          <h4 class="m-0 text-base font-bold text-amber-950">菜槽 #{{ selectedSlot.slotId }} · {{ selectedSlot.dishName }}</h4>
+          <button type="button" class="link-btn" @click="selectedSlot = null">关闭</button>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <input v-model="restockQty" type="number" min="1" placeholder="补满数量" class="h-8 w-28 border border-amber-300 rounded-lg px-2 text-sm">
+          <BaseButton variant="primary" size="sm" :loading="busy" :disabled="!selectedSlot.dishId || selectedSlot.stock >= selectedSlot.maxStock" @click="submitSlotRestock">补货</BaseButton>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 pt-1">
+          <select v-model="replaceDishId" class="h-8 min-w-0 flex-1 border border-amber-300 rounded-lg bg-white px-2 text-sm">
+            <option :value="undefined">选择已掌握{{ selectedSlot.kindName }}菜谱</option>
+            <option v-for="r in slotMasteredChoices" :key="r.recipeId" :value="r.recipeId">{{ r.name }}（Lv.{{ r.level || 1 }}）</option>
+          </select>
+          <BaseButton variant="secondary" size="sm" :loading="busy" :disabled="!replaceDishId" @click="submitSlotReplace">更换上架</BaseButton>
         </div>
       </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.game-stage { display: flex; flex-direction: column; gap: 12px; padding: 14px; border: 1px solid #e7cfa8; border-radius: 20px; background: linear-gradient(180deg, #fff9ee 0%, #f9ebd4 100%); box-shadow: 0 10px 28px rgba(102, 65, 25, 0.08); }
+.hud-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border: 1px solid #e6c696; border-radius: 16px; background: linear-gradient(90deg, #fffdf8, #fff1da); }
+.hud-profile { display: flex; align-items: center; gap: 10px; }
+.hud-badge { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 12px; background: #ffe4bc; overflow: hidden; }
+.hud-badge img { width: 34px; height: 34px; object-fit: contain; }
+.hud-title { display: flex; align-items: center; gap: 6px; color: #4a2d16; font-size: 15px; }
+.hud-lv { padding: 1px 7px; border-radius: 999px; background: #f39a3e; color: #fff; font-size: 11px; font-weight: 700; }
+.hud-cuisine { padding: 1px 7px; border-radius: 999px; background: #f6e4c8; color: #8c5222; font-size: 11px; }
+.hud-sub { margin-top: 2px; font-size: 12px; color: #8a694c; }
+.hud-currencies { display: flex; flex-wrap: wrap; gap: 8px; }
+.currency-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid #ebd1a7; border-radius: 999px; background: #fff; font-size: 12px; color: #4a2d16; }
+.currency-pill img { width: 18px; height: 18px; object-fit: contain; }
+.hud-nav { display: flex; flex-wrap: wrap; gap: 6px; }
+.hud-btn { height: 28px; padding: 0 10px; border: 1px solid #e4c190; border-radius: 10px; background: #fffaf2; color: #6c411d; font-size: 12px; font-weight: 600; cursor: pointer; transition: 0.15s; }
+.hud-btn:hover { background: #ffe5be; }
+.bubble-strip { display: flex; flex-wrap: wrap; gap: 8px; }
+.scene-bubble { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer; border: 1px solid transparent; transition: transform 0.12s; }
+.scene-bubble:hover { transform: translateY(-1px); }
+.scene-bubble--rose { background: #ffe8e8; border-color: #f6b8b8; color: #b42d2d; }
+.scene-bubble--green { background: #e8f8ee; border-color: #a9dfbe; color: #1b7440; }
+.scene-bubble--amber { background: #fff2d6; border-color: #f4c675; color: #9a5710; }
+.scene-bubble--blue { background: #e7f2ff; border-color: #a8ccf8; color: #1e5ca8; }
+.stage-grid { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; align-items: start; }
+@media (max-width: 960px) { .stage-grid { grid-template-columns: 1fr; } }
+.floor-canvas { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; padding: 12px; border: 2px dashed #e2be8a; border-radius: 18px; background-image: radial-gradient(#e7cca3 1px, transparent 1px); background-size: 18px 18px; background-color: #fffaf0; }
+.zone-box { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid; border-radius: 14px; }
+.zone-box__head { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #4a2d16; }
+.zone-box__head small { margin-left: auto; color: #8a694c; }
+.zone-tag { padding: 1px 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.85); color: #8c5222; font-size: 11px; font-weight: 600; }
+.zone-empty { padding: 18px 8px; text-align: center; font-size: 12px; color: #9a7d62; }
+.furn-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.furn-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 5px 6px; border: 1px solid #ead2af; border-radius: 12px; background: rgba(255, 255, 255, 0.9); cursor: pointer; transition: transform 0.12s, box-shadow 0.12s; }
+.furn-tile:hover { transform: translateY(-2px); box-shadow: 0 6px 14px rgba(139, 86, 30, 0.14); }
+.furn-tile.is-selected { border-color: #e67e22; box-shadow: 0 0 0 2px rgba(230, 126, 34, 0.25); }
+.furn-tile__lv { position: absolute; top: 4px; left: 4px; padding: 0 4px; border-radius: 5px; background: #fff0d4; color: #9e5614; font-size: 10px; font-weight: 700; }
+.furn-tile__img { width: 40px; height: 40px; object-fit: contain; margin-top: 4px; }
+.furn-tile__fallback { font-size: 26px; line-height: 40px; margin-top: 4px; }
+.furn-tile__name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 600; color: #4a2d16; }
+.furn-tile__coord { font-size: 10px; color: #9c7d61; }
+.furn-tile__order { padding: 1px 5px; border-radius: 999px; background: #fff1d6; color: #a15a14; font-size: 10px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.furn-tile__order.is-ready { background: #dcfce7; color: #15803d; font-weight: 700; }
+.side-dock { display: flex; flex-direction: column; gap: 10px; }
+.dock-card { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid #ead2af; border-radius: 14px; background: #fffdf9; }
+.dock-card__head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: #4a2d16; }
+.dock-empty { font-size: 12px; color: #9c7d61; padding: 6px 0; }
+.dock-list { display: flex; flex-direction: column; gap: 6px; }
+.staff-pill { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 8px; border: 1px solid #f0dec1; border-radius: 10px; background: #fff8ee; font-size: 12px; cursor: pointer; text-align: left; }
+.staff-pill:hover { background: #ffefd6; }
+.staff-pill__role { padding: 1px 6px; border-radius: 6px; font-size: 11px; font-weight: 600; }
+.staff-pill__role.is-chef { background: #ffe4cc; color: #b54708; }
+.staff-pill__role.is-waiter { background: #e0f2fe; color: #0369a1; }
+.staff-pill__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #4a2d16; font-weight: 600; }
+.staff-pill__swap { color: #9c7d61; font-size: 11px; }
+.study-pill { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid #f0dec1; border-radius: 10px; background: #fff8ee; }
+.counter-bar { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid #ead2af; border-radius: 16px; background: #fffdf9; }
+.counter-bar__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: #4a2d16; }
+.counter-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.counter-slot { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px; border: 1px solid #ecd4b2; border-radius: 12px; background: #fff9ef; cursor: pointer; }
+.counter-slot.is-empty { border-color: #f3b2b2; background: #fff2f2; }
+.counter-slot__kind { font-size: 10px; color: #9c7d61; }
+.counter-slot__img { width: 42px; height: 42px; object-fit: contain; }
+.counter-slot__placeholder { font-size: 24px; line-height: 42px; }
+.counter-slot__name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: #4a2d16; }
+.counter-slot__stock { font-size: 11px; color: #7a5c42; }
+.counter-slot__bar { width: 100%; height: 5px; border-radius: 999px; background: #f0dec1; overflow: hidden; }
+.counter-slot__bar > div { height: 100%; background: linear-gradient(90deg, #f59e0b, #d97706); }
+.scene-modal { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 16px; background: rgba(45, 29, 14, 0.4); }
+.scene-modal__panel { width: min(420px, 100%); display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 16px; background: #fffdf8; box-shadow: 0 20px 50px rgba(45, 29, 14, 0.25); }
+.link-btn { border: 0; background: transparent; color: #b45309; font-size: 12px; font-weight: 600; cursor: pointer; }
+</style>

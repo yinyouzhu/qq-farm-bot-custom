@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
+import RestaurantScene from '@/components/RestaurantScene.vue'
 import catalogData from '@/data/restaurantCatalog.json'
 import { getPlatformLabel, useAccountStore } from '@/stores/account'
 import { useRestaurantStore, type RestaurantSection } from '@/stores/restaurant'
@@ -16,6 +17,7 @@ interface SectionTab { key: RestaurantSection, label: string, icon: string, path
 
 const TABS: SectionTab[] = [
   { key: 'overview', label: '概览', icon: 'i-carbon-dashboard', path: '/restaurant' },
+  { key: 'scene', label: '实景', icon: 'i-carbon-game-console', path: '/restaurant/scene' },
   { key: 'personal', label: '个人', icon: 'i-carbon-sprout', path: '/restaurant/personal' },
   { key: 'recipes', label: '菜谱', icon: 'i-carbon-book', path: '/restaurant/recipes' },
   { key: 'warehouse', label: '仓库', icon: 'i-carbon-cube', path: '/restaurant/warehouse' },
@@ -49,6 +51,10 @@ const { status, currentStatusReady, logs: statusLogs, accountLogs: statusAccount
 const failedAvatar = ref('')
 
 const route = useRoute()
+const router = useRouter()
+function goTab(tab: string) {
+  void router.push({ path: '/restaurant', query: { tab } })
+}
 const section = computed<RestaurantSection>(() => {
   const raw = String(route.query.tab || 'overview') as RestaurantSection
   return TABS.some(item => item.key === raw) ? raw : 'overview'
@@ -920,6 +926,11 @@ function markImageFailed(key: string) {
               </div>
             </template>
           </section>
+        </template>
+
+        <!-- 实景 -->
+        <template v-else-if="section === 'scene'">
+          <RestaurantScene :state="state" :busy="busy" :mastered-recipes="masteredRecipes" @action="act" @navigate="goTab" />
         </template>
 
         <!-- 个人 -->
