@@ -374,16 +374,38 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                             || (d.expectedMastery > 0 && d.pendingMastery >= d.expectedMastery)
                         ));
                         if (auto.restaurant_study_recall === true && readyToRecall) {
+                            const dishTitle = d.dish?.name || model.dishName(d.recipeId);
+                            const hostLabel = friendNames.get(gidStr(d.hostGid)) || d.hostName || `好友 ${d.hostGid}`;
                             try {
-                                const rRep = await rpc('recallStudy', { dispatch_id: d.dispatchId }, true);
+                                let rRep: any;
+                                try {
+                                    if (d.tuition && toNum(d.tuition.amount) > 0 && auto.restaurant_pay_tuition !== false) {
+                                        await rpc('payStudyTuition', { dispatch_id: d.dispatchId }, true);
+                                        log('餐厅', `自动结清偷师学费「${dishTitle}」（${d.tuition.name}×${d.tuition.amount}）`, {
+                                            module: 'restaurant', event: 'restaurant_pay_tuition', result: 'ok', dispatchId: d.dispatchId,
+                                        });
+                                    }
+                                    rRep = await rpc('recallStudy', { dispatch_id: d.dispatchId }, true);
+                                } catch (err: any) {
+                                    const errMsg = String(err?.message || err || '');
+                                    if ((errMsg.includes('1054111') || errMsg.includes('学费')) && auto.restaurant_pay_tuition !== false) {
+                                        const pRep = await rpc('payStudyTuition', { dispatch_id: d.dispatchId }, true);
+                                        const paid = pRep?.tuition ? model.mapItemChanges([pRep.tuition])[0] : null;
+                                        log('餐厅', `自动结清偷师学费「${dishTitle}」${paid ? `（${paid.name}×${paid.amount}）` : ''}`, {
+                                            module: 'restaurant', event: 'restaurant_pay_tuition', result: 'ok', dispatchId: d.dispatchId,
+                                        });
+                                        rRep = await rpc('recallStudy', { dispatch_id: d.dispatchId }, true);
+                                    } else {
+                                        throw err;
+                                    }
+                                }
                                 if (d.active) activeCount = Math.max(0, activeCount - 1);
                                 const gained = toNum(rRep?.gain_result?.gained_proficiency) || toNum(d.pendingMastery);
-                                const hostLabel = friendNames.get(gidStr(d.hostGid)) || d.hostName || `好友 ${d.hostGid}`;
-                                log('餐厅', `自动召回偷师「${d.dish?.name || model.dishName(d.recipeId)}」（${hostLabel}，熟练度 +${gained}）`, {
+                                log('餐厅', `自动召回偷师「${dishTitle}」（${hostLabel}，熟练度 +${gained}）`, {
                                     module: 'restaurant', event: 'restaurant_study_recall', result: 'ok', dispatchId: d.dispatchId,
                                 });
                             } catch (err: any) {
-                                log('餐厅', `自动召回偷师「${d.dish?.name || model.dishName(d.recipeId)}」失败，原因：${err?.message || err}`, {
+                                log('餐厅', `自动召回偷师「${dishTitle}」失败，原因：${err?.message || err}`, {
                                     module: 'restaurant', event: 'restaurant_study_recall', result: 'error', dispatchId: d.dispatchId,
                                 });
                             }

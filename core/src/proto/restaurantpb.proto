@@ -657,6 +657,14 @@ message GetStudyDispatchesReply {
     bool has_pending_popup = 2;
 }
 
+message PayStudyTuitionRequest {
+    int64 dispatch_id = 1;
+}
+
+message PayStudyTuitionReply {
+    corepb.Item tuition = 1;
+}
+
 message HostLearner {
     Learner learner = 1;
     corepb.Item payable_tuition = 2;

@@ -300,11 +300,23 @@ async function operate(action: string, input: any = {}): Promise<any> {
         }
         case 'recallStudy': {
             const dispatchId = intValue(payload.dispatchId ?? payload.dispatch_id, '偷师任务', 1);
-            const reply = await rpc('recallStudy', { dispatch_id: dispatchId }, true);
+            let reply: any;
+            try {
+                reply = await rpc('recallStudy', { dispatch_id: dispatchId }, true);
+            } catch (err: any) {
+                const msg = String(err?.message || err || '');
+                if (msg.includes('1054111') || msg.includes('学费')) {
+                    const pRep = await rpc('payStudyTuition', { dispatch_id: dispatchId }, true);
+                    if (pRep?.tuition) costs = model.mapItemChanges([pRep.tuition]);
+                    reply = await rpc('recallStudy', { dispatch_id: dispatchId }, true);
+                } else {
+                    throw err;
+                }
+            }
             const gain = reply.gain_result || {};
             const gained = model.num(gain.gained_proficiency);
             const total = model.num(gain.total_proficiency);
-            notice = `已召回偷师任务 #${dispatchId}${gained ? `，获得熟练度 +${gained}（当前 ${total}）` : ''}${gain.proficiency_full ? '，熟练度已满' : ''}`;
+            notice = `已召回偷师任务 #${dispatchId}${costs.length ? `（已缴学费 ${costText(costs)}）` : ''}${gained ? `，获得熟练度 +${gained}（当前 ${total}）` : ''}${gain.proficiency_full ? '，熟练度已满' : ''}`;
             event = 'restaurant_study_recall';
             completed = 1;
             break;
