@@ -399,6 +399,19 @@ async function operate(action: string, input: any = {}): Promise<any> {
             if (product.remaining !== null && buyNum > product.remaining) {
                 throw error('RESTAURANT_MALL_LIMIT', `该商品剩余可购 ${product.remaining} 份`);
             }
+            if (product.share?.shareOnly && product.share?.shareId > 0 && product.share?.status !== 2) {
+                try {
+                    const network = require('../../utils/network');
+                    const { types } = require('../../utils/proto');
+                    if (types.ReportShareRequest) {
+                        const sbody = types.ReportShareRequest.encode(types.ReportShareRequest.create({
+                            share_id: product.share.shareId,
+                            doc_id: 0,
+                        })).finish();
+                        await network.sendMsgAsync('gamepb.sharepb.ShareService', 'ReportShare', sbody);
+                    }
+                } catch { /* 分享上报失败仍继续尝试购买，由服务端校验 */ }
+            }
             const reply = await rpc('mallBuy', { goods_id: goodsId, count: buyNum }, true);
             if (reply.success !== true) throw error('RESTAURANT_MALL_BUY_FAILED', '商城未确认购买成功，请刷新核对');
             rewards = model.mapItemChanges(reply.reward_items || product.rewards || []);

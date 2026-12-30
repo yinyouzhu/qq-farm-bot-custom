@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
-import RestaurantScene from '@/components/RestaurantScene.vue'
 import catalogData from '@/data/restaurantCatalog.json'
 import { getPlatformLabel, useAccountStore } from '@/stores/account'
 import { useRestaurantStore, type RestaurantSection } from '@/stores/restaurant'
@@ -17,7 +16,6 @@ interface SectionTab { key: RestaurantSection, label: string, icon: string, path
 
 const TABS: SectionTab[] = [
   { key: 'overview', label: '概览', icon: 'i-carbon-dashboard', path: '/restaurant' },
-  { key: 'scene', label: '实景', icon: 'i-carbon-game-console', path: '/restaurant/scene' },
   { key: 'personal', label: '个人', icon: 'i-carbon-sprout', path: '/restaurant/personal' },
   { key: 'recipes', label: '菜谱', icon: 'i-carbon-book', path: '/restaurant/recipes' },
   { key: 'warehouse', label: '仓库', icon: 'i-carbon-cube', path: '/restaurant/warehouse' },
@@ -43,7 +41,7 @@ const ITEM_ICONS: Record<string, string> = {
 
 const toast = useToastStore()
 const restaurant = useRestaurantStore()
-const { state, loading, busy, error, notice, visit, layoutPreview } = storeToRefs(restaurant)
+const { state, loading, busy, error, notice, visit } = storeToRefs(restaurant)
 const accountStore = useAccountStore()
 const { currentAccountId, currentAccount } = storeToRefs(accountStore)
 const statusStore = useStatusStore()
@@ -51,10 +49,6 @@ const { status, currentStatusReady, logs: statusLogs, accountLogs: statusAccount
 const failedAvatar = ref('')
 
 const route = useRoute()
-const router = useRouter()
-function goTab(tab: string) {
-  void router.push({ path: '/restaurant', query: { tab } })
-}
 const section = computed<RestaurantSection>(() => {
   const raw = String(route.query.tab || 'overview') as RestaurantSection
   return TABS.some(item => item.key === raw) ? raw : 'overview'
@@ -75,9 +69,7 @@ let ticker: ReturnType<typeof setInterval> | null = null
 const recipeKind = ref<'main' | 'side'>('main')
 const recipeCuisine = ref<'all' | number>('all')
 const detailDish = ref<any>(null)
-const buildCategory = ref('全部')
 const selectedFurniture = ref<any>(null)
-const placementForm = reactive({ zoneId: 102, x: 8, y: 8, direction: 1 })
 const trialSelections = reactive<Record<number, number[]>>({})
 const mallSlot = ref<number>(8)
 const mallQuantities = reactive<Record<number, string>>({})
@@ -162,7 +154,6 @@ const masteredRecipes = computed(() => (state.value?.recipes || []).filter((reci
 const activeDispatches = computed(() => (state.value?.studyDispatches || []).filter((d: any) => d.status === 1))
 const tasksGrowth = computed(() => (state.value?.tasks || []).filter((t: any) => t.groupName === '成长任务').sort((a: any, b: any) => a.taskId - b.taskId))
 const tasksDaily = computed(() => (state.value?.tasks || []).filter((t: any) => t.groupName === '每日任务').sort((a: any, b: any) => a.taskId - b.taskId))
-const buildItems = computed(() => (state.value?.build?.items || []).filter((item: any) => buildCategory.value === '全部' || item.category === buildCategory.value))
 const decorPercent = computed(() => {
   const decor = state.value?.decor
   if (!decor || !decor.nextLevelScore)
@@ -528,12 +519,15 @@ function buyMallProduct(product: any) {
   })
 }
 function mallButtonText(product: any): string {
-  if (!product?.isFree)
+  if (!product?.isFree) {
+    if (product?.share?.shareOnly && product?.share?.status !== 2)
+      return '分享购买'
     return '购买'
+  }
   if (product.isOwned || product.remaining === 0)
     return '已领取'
   if (product.share?.shareOnly && product.share?.status !== 2)
-    return '需先分享'
+    return product.share?.shareId > 0 ? '分享领取' : '需先分享'
   return '免费领取'
 }
 function productIcon(product: any): string {
@@ -560,71 +554,6 @@ function dispatchStudy(candidate: any) {
   if (!gid)
     return
   void act('dispatchStudy', { gid, recipeId: candidate.recipeId })
-}
-function chooseFurniture(item: any) {
-  selectedFurniture.value = item
-  const zoneId = item.category === '墙饰' ? 106 : 102
-  placementForm.zoneId = zoneId
-  placementForm.direction = item.category === '墙饰' ? 2 : 1
-  const cols = Math.max(4, Math.min(20, Number(state.value?.expansion?.x || 14)))
-  const rows = Math.max(4, Math.min(20, Number(state.value?.expansion?.y || 14)))
-  const occupied = new Set((state.value?.layout?.placements || [])
-    .filter((p: any) => Number(p.pos?.zoneId || p.pos?.category) === zoneId)
-    .map((p: any) => `${Number(p.pos?.x)}:${Number(p.pos?.y)}`))
-  let found = false
-  for (let y = 1; y <= rows && !found; y++) {
-    for (let x = 1; x <= cols && !found; x++) {
-      if (!occupied.has(`${x}:${y}`)) {
-        placementForm.x = x
-        placementForm.y = y
-        found = true
-      }
-    }
-  }
-  if (!found) {
-    placementForm.x = 1
-    placementForm.y = 1
-  }
-  restaurant.clearLayoutPreview()
-}
-function isBuildLocked(item: any): boolean {
-  return Number(item.unlockRestaurantLevel || 0) > Number(state.value?.info?.level || 0)
-    || Number(item.unlockDecorLevel || 0) > Number(state.value?.decor?.level || 0)
-}
-function lockText(item: any): string {
-  const need: string[] = []
-  if (Number(item.unlockRestaurantLevel || 0) > Number(state.value?.info?.level || 0))
-    need.push(`餐厅 Lv.${item.unlockRestaurantLevel}`)
-  if (Number(item.unlockDecorLevel || 0) > Number(state.value?.decor?.level || 0))
-    need.push(`装修 Lv.${item.unlockDecorLevel}`)
-  return need.join(' · ') || '已解锁'
-}
-function placementPayload() {
-  if (!selectedFurniture.value)
-    return []
-  return [{
-    furnitureCfgId: selectedFurniture.value.furnitureCfgId,
-    pos: {
-      zoneId: Number(placementForm.zoneId),
-      x: Number(placementForm.x),
-      y: Number(placementForm.y),
-      direction: Number(placementForm.direction),
-    },
-  }]
-}
-function previewLayout() {
-  if (!selectedFurniture.value) {
-    toast.warning('请先在上方家具目录中选择一件家具')
-    return
-  }
-  void act('previewLayout', { placements: placementPayload() })
-}
-function saveLayout() {
-  if (!selectedFurniture.value) {
-    toast.warning('请先在上方家具目录中选择一件家具')
-    return
-  }
-  void act('saveLayout', { placements: placementPayload() })
 }
 
 function fmt(value: unknown): string {
@@ -928,11 +857,6 @@ function markImageFailed(key: string) {
           </section>
         </template>
 
-        <!-- 实景 -->
-        <template v-else-if="section === 'scene'">
-          <RestaurantScene :state="state" :busy="busy" :mastered-recipes="masteredRecipes" @action="act" @navigate="goTab" />
-        </template>
-
         <!-- 个人 -->
         <template v-else-if="section === 'personal'">
           <section class="rest-grid">
@@ -975,75 +899,6 @@ function markImageFailed(key: string) {
               </div>
             </div>
             <div v-if="state.layout?.placements?.length > 18" class="rest-muted-text">已展示前 18 件，共 {{ state.layout.placements.length }} 件</div>
-          </section>
-
-          <!-- 建造 / 装修 -->
-          <section class="rest-card build-card">
-            <div class="rest-card__head">
-              <h3 class="rest-card__title">装修建造 <small>官方家具目录 · {{ state.build.items.length }} 件</small></h3>
-              <span class="rest-tag">装修等级 {{ state.decor.level }} · 餐厅 Lv.{{ state.info.level }}</span>
-            </div>
-            <div v-if="state.buildError" class="rest-inline-error">家具目录读取失败：{{ state.buildError }}</div>
-            <div class="filter-bar">
-              <button
-                v-for="category in ['全部', '基础设施', '摆件', '墙饰', '地毯']"
-                :key="category"
-                type="button"
-                class="filter-chip"
-                :class="{ 'filter-chip--active': buildCategory === category }"
-                @click="buildCategory = category"
-              >
-                {{ category }}
-                <small>{{ category === '全部' ? state.build.items.length : state.build.items.filter((i: any) => i.category === category).length }}</small>
-              </button>
-            </div>
-            <div v-if="!buildItems.length" class="rest-empty">该分类暂无家具</div>
-            <div v-else class="build-grid">
-              <div v-for="item in buildItems" :key="`${item.cfgId}:${item.furnitureCfgId}`" class="build-item" :class="{ 'build-item--selected': selectedFurniture?.cfgId === item.cfgId, 'build-item--locked': isBuildLocked(item) }">
-                <div class="build-item__icon">
-                  <img v-if="item.hasIcon && !failedImages[`build-${item.furnitureCfgId}`]" :src="item.furnitureIcon" :alt="item.name || item.furnitureType" loading="lazy" @error="failedImages[`build-${item.furnitureCfgId}`] = true">
-                  <span v-else>🪑</span>
-                </div>
-                <div class="build-item__body">
-                  <b>{{ item.name || item.furnitureType }} <small v-if="!item.name">#{{ item.furnitureCfgId }}</small></b>
-                  <div class="rest-muted-text">{{ item.category }} · {{ fmt(item.price) }} 美食金币</div>
-                  <div class="rest-muted-text">拥有 {{ item.owned }} / 上限 {{ item.limit }} · {{ item.isSkin ? '皮肤' : item.furnitureType }} · {{ isBuildLocked(item) ? lockText(item) : '已解锁' }}</div>
-                </div>
-                <BaseButton variant="secondary" size="sm" class="!h-7 !px-2 text-xs" :disabled="isBuildLocked(item)" @click="chooseFurniture(item)">
-                  {{ isBuildLocked(item) ? lockText(item) : '摆放' }}
-                </BaseButton>
-              </div>
-            </div>
-
-            <div v-if="selectedFurniture" class="placement-panel">
-              <div class="placement-panel__head">
-                <div class="rest-row__dish">
-                  <img v-if="selectedFurniture.hasIcon" class="dish-icon dish-icon--sm" :src="selectedFurniture.furnitureIcon" :alt="selectedFurniture.name || selectedFurniture.furnitureType">
-                  <div>
-                    <b>摆放 {{ selectedFurniture.name || selectedFurniture.furnitureType }}</b>
-                    <div class="rest-muted-text">{{ selectedFurniture.category }} · 基础价 {{ fmt(selectedFurniture.price) }} 美食金币</div>
-                  </div>
-                </div>
-                <button type="button" class="link-btn" @click="selectedFurniture = null">取消选择</button>
-              </div>
-              <div class="placement-form">
-                <label><span>区域 zoneId</span><input v-model.number="placementForm.zoneId" type="number" min="1" max="999"></label>
-                <label><span>X 坐标</span><input v-model.number="placementForm.x" type="number" min="0" max="99"></label>
-                <label><span>Y 坐标</span><input v-model.number="placementForm.y" type="number" min="0" max="99"></label>
-                <label><span>朝向</span><input v-model.number="placementForm.direction" type="number" min="0" max="9"></label>
-              </div>
-              <div class="rest-actions">
-                <BaseButton variant="secondary" size="sm" :loading="busy" @click="previewLayout">预览评分与消耗</BaseButton>
-                <BaseButton variant="primary" size="sm" :loading="busy" @click="saveLayout">保存布局</BaseButton>
-              </div>
-              <div v-if="layoutPreview" class="preview-box">
-                <b>预览结果</b>
-                <div v-if="layoutPreview.decorChange" class="rest-muted-text">评分 {{ layoutPreview.decorChange.oldScore }} → {{ layoutPreview.decorChange.newScore }} {{ layoutPreview.decorChange.newDecorLevel !== layoutPreview.decorChange.oldDecorLevel ? `· 装修等级 ${layoutPreview.decorChange.oldDecorLevel} → ${layoutPreview.decorChange.newDecorLevel}` : '' }}</div>
-                <div v-if="layoutPreview.costs?.length" class="rest-muted-text">消耗：{{ layoutPreview.costs.map((c: any) => `${c.name} ×${c.amount}`).join('、') }}</div>
-                <div v-else-if="layoutPreview.cost" class="rest-muted-text">消耗：{{ layoutPreview.cost.name }} ×{{ layoutPreview.cost.amount }}</div>
-                <div v-else class="rest-muted-text">本次摆放无需额外消耗</div>
-              </div>
-            </div>
           </section>
         </template>
 

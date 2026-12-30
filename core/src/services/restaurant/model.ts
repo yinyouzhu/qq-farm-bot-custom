@@ -703,12 +703,12 @@ function mapMallProduct(g: any, fallbackSlot: number = 0): any {
     } : null;
     const isOwned = !!g?.is_owned;
     const adOnly = !!g?.ad_only;
-    const isAvailable = !!g?.is_available;
+    const isAvailable = g?.is_available !== false;
     let unavailableReason = '';
     if (!isAvailable) unavailableReason = '暂不可购买';
     else if (isOwned) unavailableReason = '已拥有';
     else if (adOnly) unavailableReason = '需通过广告获取';
-    else if (share?.shareOnly && share.status !== 2) unavailableReason = '需先分享';
+    else if (share?.shareOnly && share.status !== 2 && share.shareId <= 0) unavailableReason = '需先分享';
     else if (remaining !== null && remaining <= 0) unavailableReason = '已达限购';
     const canBuy = !unavailableReason && (isFree || priceCount >= 0);
     const discountText = str(g?.discount_text) || (hasDiscount && unitPrice > discountPrice && unitPrice > 0
