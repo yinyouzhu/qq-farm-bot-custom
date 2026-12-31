@@ -68,6 +68,7 @@ let ticker: ReturnType<typeof setInterval> | null = null
 
 const recipeKind = ref<'main' | 'side'>('main')
 const recipeCuisine = ref<'all' | number>('all')
+const recipeStatusFilter = ref<'all' | 'mastered' | 'unmastered' | 'study'>('all')
 const detailDish = ref<any>(null)
 const selectedFurniture = ref<any>(null)
 const trialSelections = reactive<Record<number, number[]>>({})
@@ -209,6 +210,16 @@ const filteredRecipes = computed(() => completedRecipes.value.filter((recipe: an
     return false
   if (recipeKind.value === 'main' && recipeCuisine.value !== 'all' && Number(recipe.cuisineId) !== Number(recipeCuisine.value))
     return false
+  if (recipeStatusFilter.value === 'mastered' && recipe.status !== 2)
+    return false
+  if (recipeStatusFilter.value === 'unmastered' && recipe.status === 2)
+    return false
+  if (recipeStatusFilter.value === 'study') {
+    const isStudy = Number(recipe.learnSource) === 2
+      || (Number(recipe.cuisineId) > 0 && Number(recipe.cuisineId) !== Number(state.value?.cuisineId || 0) && recipe.status !== 2)
+    if (!isStudy)
+      return false
+  }
   return true
 }))
 
@@ -372,8 +383,8 @@ async function act(action: string, payload: Record<string, unknown> = {}) {
     if (result.refreshRequired && !result.snapshot && !busy.value)
       await restaurant.load(id, section.value)
   }
-  else if (restaurant.error) {
-    toast.error(restaurant.error)
+  else if (error.value) {
+    toast.error(error.value)
   }
   return result
 }
@@ -515,7 +526,7 @@ function mallQuantity(product: any): number {
   return Math.min(max, Math.max(1, n))
 }
 function buyMallProduct(product: any) {
-  if (!product?.canBuy) {
+  if (!product?.canBuy && product?.unavailableReason !== '暂不可购买') {
     toast.warning(product?.unavailableReason || '该商品当前不可购买')
     return
   }
@@ -524,6 +535,12 @@ function buyMallProduct(product: any) {
     goodsId: product.productId,
     count: product.isFree ? 1 : mallQuantity(product),
   })
+}
+function orderRemainingSec(order: any): number {
+  const endMs = Number(order?.endMs || 0)
+  if (!endMs)
+    return Number(order?.remainingSec || 0)
+  return Math.max(0, Math.ceil((endMs - nowMs.value) / 1000))
 }
 function mallButtonText(product: any): string {
   if (!product?.isFree) {
@@ -804,7 +821,8 @@ function markImageFailed(key: string) {
                       <div class="rest-muted-text">{{ order.mainDishName }} + {{ order.sideDishName }}</div>
                     </div>
                   </div>
-                  <span class="rest-tag">{{ order.remainingSec > 0 ? `剩余 ${order.remainingSec} 秒` : '已完成' }}</span>
+                  <BaseButton v-if="orderRemainingSec(order) <= 0" variant="primary" size="sm" class="!h-7 !px-2 text-xs" :loading="busy" @click="act('processOrders', { placeId: order.placeId, clientOrderId: order.clientOrderId || order.orderId })">结算</BaseButton>
+                  <span v-else class="rest-tag">{{ `剩余 ${orderRemainingSec(order)} 秒` }}</span>
                 </div>
               </section>
             </div>
@@ -907,6 +925,22 @@ function markImageFailed(key: string) {
             </div>
             <div v-if="state.layout?.placements?.length > 18" class="rest-muted-text">已展示前 18 件，共 {{ state.layout.placements.length }} 件</div>
           </section>
+
+          <section class="rest-card">
+            <h3 class="rest-card__title">当前接待订单 <small v-if="state.orders.length">{{ state.orders.length }} 单</small></h3>
+            <div v-if="!state.orders.length" class="rest-empty">当前没有正在接待的订单</div>
+            <div v-for="order in state.orders" :key="`p-${order.orderId}:${order.tableId}`" class="rest-row">
+              <div class="rest-row__dish">
+                <img v-if="order.mainDishIcon" class="dish-icon dish-icon--sm" :src="order.mainDishIcon" :alt="order.mainDishName">
+                <div>
+                  <b>订单 #{{ order.orderId }} · 桌号 {{ order.tableId }}</b>
+                  <div class="rest-muted-text">{{ order.mainDishName }} + {{ order.sideDishName }}</div>
+                </div>
+              </div>
+              <BaseButton v-if="orderRemainingSec(order) <= 0" variant="primary" size="sm" class="!h-7 !px-2 text-xs" :loading="busy" @click="act('processOrders', { placeId: order.placeId, clientOrderId: order.clientOrderId || order.orderId })">结算</BaseButton>
+              <span v-else class="rest-tag">{{ `剩余 ${orderRemainingSec(order)} 秒` }}</span>
+            </div>
+          </section>
         </template>
 
         <!-- 菜谱 -->
@@ -983,6 +1017,24 @@ function markImageFailed(key: string) {
               <button v-for="cuisine in CUISINES" :key="cuisine.id" type="button" class="cuisine-chip" :class="{ 'cuisine-chip--active': recipeCuisine === cuisine.id }" @click="recipeCuisine = cuisine.id">{{ cuisine.name }}</button>
             </div>
             <div v-else class="rest-muted-text">配餐为全菜系通用，可从好友餐厅偷师获得新配餐。</div>
+
+            <div class="cuisine-bar">
+              <button
+                v-for="opt in [
+                  { key: 'all', label: '全部状态' },
+                  { key: 'mastered', label: '已掌握' },
+                  { key: 'unmastered', label: '未掌握' },
+                  { key: 'study', label: '偷师' },
+                ]"
+                :key="opt.key"
+                type="button"
+                class="cuisine-chip"
+                :class="{ 'cuisine-chip--active': recipeStatusFilter === opt.key }"
+                @click="recipeStatusFilter = opt.key as any"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
 
             <div class="recipe-grid">
               <div v-for="recipe in filteredRecipes" :key="recipe.recipeId" class="recipe-card" :class="{ 'recipe-card--locked': recipe.status === 0 || recipe.status === 3 }">
@@ -1113,10 +1165,10 @@ function markImageFailed(key: string) {
                         min="1"
                         :max="product.remaining ?? 999"
                         :value="mallQuantity(product)"
-                        :disabled="!product.canBuy || busy"
+                        :disabled="(!product.canBuy && product.unavailableReason !== '暂不可购买') || busy"
                         @input="mallQuantities[product.productId] = ($event.target as HTMLInputElement).value"
                       >
-                      <BaseButton variant="primary" size="sm" :loading="busy" :disabled="!product.canBuy" @click="buyMallProduct(product)">{{ mallButtonText(product) }}</BaseButton>
+                      <BaseButton variant="primary" size="sm" :loading="busy" :disabled="!product.canBuy && product.unavailableReason !== '暂不可购买'" @click="buyMallProduct(product)">{{ mallButtonText(product) }}</BaseButton>
                     </div>
                   </div>
                 </div>

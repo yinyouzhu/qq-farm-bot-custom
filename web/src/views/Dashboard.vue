@@ -83,7 +83,7 @@ const allLogs = computed(() => {
 })
 
 const filteredLogs = computed(() => allLogs.value.filter((log) => {
-  if (isFarmScene.value && !filter.module) {
+  if (!filter.module) {
     const isRestaurantLog = log.module === 'restaurant'
       || log.tag === '餐厅'
       || String(log.event || '').startsWith('restaurant_')

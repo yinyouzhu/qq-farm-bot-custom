@@ -275,6 +275,7 @@ function mapOrder(o: any): any {
         startMs: num(o.created_at_ms),
         endMs,
         remainingSec: endMs > 0 ? Math.max(0, Math.ceil((endMs - Date.now()) / 1000)) : 0,
+        ready: endMs > 0 && endMs <= Date.now(),
         guestSeq: 0,
     };
 }
@@ -607,6 +608,18 @@ function mapTasks(root: any): any[] {
     });
 }
 
+const RESTAURANT_BAG_ITEM_IDS = new Set([1034, 1035, 1036, 1104, 6020, 6021, 6022, 6023, 80041, 80042, 80043, 390001]);
+
+function isRestaurantBagItem(id: number): boolean {
+    if (RESTAURANT_BAG_ITEM_IDS.has(id)) return true;
+    if (id >= 18000000 && id < 20000000) return true;
+    if (id >= 1900000 && id < 2000000) return true;
+    if (id >= 80040 && id <= 80099) return true;
+    const item = ITEMS[String(id)];
+    const type = num(item?.type);
+    return type >= 200;
+}
+
 function mapBag(reply: any, bagType = 3): any {
     const physical = Array.isArray(reply?.physical_items) ? reply.physical_items : [];
     const virtual = Array.isArray(reply?.virtual_items) ? reply.virtual_items : [];
@@ -614,7 +627,7 @@ function mapBag(reply: any, bagType = 3): any {
     const merged = new Map<number, { itemId: number; name: string; count: number; icon: string; tabId: number }>();
     for (const x of [...virtual, ...physical, ...legacy]) {
         const id = num(x?.id ?? x?.item_id);
-        if (id <= 0) continue;
+        if (id <= 0 || !isRestaurantBagItem(id)) continue;
         const count = num(x?.count);
         const prev = merged.get(id);
         if (prev) {

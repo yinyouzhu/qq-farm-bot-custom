@@ -394,7 +394,9 @@ async function operate(action: string, input: any = {}): Promise<any> {
                 }
             }
             if (!product) throw error('RESTAURANT_MALL_PRODUCT_NOT_FOUND', '餐厅商城商品不存在或已下架');
-            if (!product.canBuy) throw error('RESTAURANT_MALL_UNAVAILABLE', product.unavailableReason || '商品当前不可购买');
+            if (!product.canBuy && product.unavailableReason !== '暂不可购买') {
+                throw error('RESTAURANT_MALL_UNAVAILABLE', product.unavailableReason || '商品当前不可购买');
+            }
             if (product.isFree) buyNum = 1;
             if (product.remaining !== null && buyNum > product.remaining) {
                 throw error('RESTAURANT_MALL_LIMIT', `该商品剩余可购 ${product.remaining} 份`);
@@ -412,8 +414,18 @@ async function operate(action: string, input: any = {}): Promise<any> {
                     }
                 } catch { /* 分享上报失败仍继续尝试购买，由服务端校验 */ }
             }
-            const reply = await rpc('mallBuy', { goods_id: goodsId, count: buyNum }, true);
-            if (reply.success !== true) throw error('RESTAURANT_MALL_BUY_FAILED', '商城未确认购买成功，请刷新核对');
+            let reply: any;
+            try {
+                reply = await rpc('mallBuy', { goods_id: goodsId, count: buyNum }, true);
+                if (reply.success !== true) throw error('RESTAURANT_MALL_BUY_FAILED', '商城未确认购买成功，请刷新核对');
+            } catch (err: any) {
+                try {
+                    log('餐厅', `购买商城商品「${product.name}」失败，原因：${err?.message || err}`, {
+                        module: 'restaurant', event: 'restaurant_mall_buy', result: 'error', goodsId,
+                    });
+                } catch { /* ignore */ }
+                throw err;
+            }
             rewards = model.mapItemChanges(reply.reward_items || product.rewards || []);
             if (!product.isFree && product.price?.itemId > 0) {
                 costs = [{

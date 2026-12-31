@@ -192,6 +192,34 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                                 const dishCfgMap = new Map<number, any>(dishCfgList.map((d: any) => [toNum(d?.dish_id), d]));
                                 for (const pick of researchable) {
                                     try {
+                                        const cfg = dishCfgMap.get(pick.recipeId);
+                                        const ingPool = String(cfg?.candidate_ingredients || '').split(/[;,]/).map(toNum).filter((id: number) => id > 0);
+                                        const needCnt = toNum(cfg?.ingredient_count);
+                                        // 1) 若已可查看正确配方，先执行查看正确配方再研发
+                                        if (pick.trialProgress?.canReveal) {
+                                            await rpc('revealRecipe', { dish_id: pick.recipeId }, true).catch(() => null);
+                                            log('餐厅', `自动查看「${pick.name}」正确配方`, {
+                                                module: 'restaurant', event: 'restaurant_reveal_recipe', result: 'ok', recipeId: pick.recipeId,
+                                            });
+                                        } else if (needCnt > 0 && ingPool.length >= needCnt) {
+                                            // 2) 若有试做配方要求且尚未匹配，先尝试选料试做 -> 查看正确配方
+                                            const prevIds = new Set((pick.trialProgress?.ingredientIds || []).map(toNum));
+                                            const fresh = ingPool.filter((id: number) => !prevIds.has(id));
+                                            const picked = (fresh.length >= needCnt ? fresh : ingPool).slice(0, needCnt);
+                                            const tRep = await rpc('trial', { dish_id: pick.recipeId, ingredient_ids: picked }, true).catch(() => null);
+                                            if (tRep) {
+                                                const matched = !!tRep?.matched || !!tRep?.trial_progress?.can_reveal;
+                                                log('餐厅', `自动试做「${pick.name}」：${matched ? '配方匹配' : '已记录试做反馈'}`, {
+                                                    module: 'restaurant', event: 'restaurant_trial_recipe', result: 'ok', recipeId: pick.recipeId,
+                                                });
+                                                if (tRep?.trial_progress?.can_reveal) {
+                                                    await rpc('revealRecipe', { dish_id: pick.recipeId }, true).catch(() => null);
+                                                    log('餐厅', `自动查看「${pick.name}」正确配方`, {
+                                                        module: 'restaurant', event: 'restaurant_reveal_recipe', result: 'ok', recipeId: pick.recipeId,
+                                                    });
+                                                }
+                                            }
+                                        }
                                         await rpc('research', { dish_id: pick.recipeId }, true);
                                         lastResearchErrMsg = '';
                                         log('餐厅', `自动开始研发新菜谱「${pick.name}」`, {
@@ -200,26 +228,6 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                                         break;
                                     } catch (err: any) {
                                         const errMsg = String(err?.message || err || '');
-                                        const cfg = dishCfgMap.get(pick.recipeId);
-                                        const ingPool = String(cfg?.candidate_ingredients || '').split(/[;,]/).map(toNum).filter((id: number) => id > 0);
-                                        const needCnt = toNum(cfg?.ingredient_count);
-                                        if (needCnt > 0 && ingPool.length >= needCnt && /试做|配方|食材|trial/i.test(errMsg)) {
-                                            try {
-                                                const picked = ingPool.slice(0, needCnt);
-                                                const tRep = await rpc('trial', { dish_id: pick.recipeId, ingredient_ids: picked }, true);
-                                                const matched = !!tRep?.matched;
-                                                log('餐厅', `自动试做「${pick.name}」：${matched ? '配方匹配' : '已记录试做反馈'}`, {
-                                                    module: 'restaurant', event: 'restaurant_trial_recipe', result: 'ok', recipeId: pick.recipeId,
-                                                });
-                                                if (matched) {
-                                                    await rpc('research', { dish_id: pick.recipeId }, true);
-                                                    log('餐厅', `自动开始研发新菜谱「${pick.name}」`, {
-                                                        module: 'restaurant', event: 'restaurant_research', result: 'ok', recipeId: pick.recipeId,
-                                                    });
-                                                    break;
-                                                }
-                                            } catch { /* ignore trial error */ }
-                                        }
                                         logResearchErr(`自动研发菜谱「${pick.name}」失败，原因：${errMsg}`);
                                         if (/研发中|进行中/.test(errMsg)) break;
                                     }
