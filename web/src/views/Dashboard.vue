@@ -84,9 +84,13 @@ const allLogs = computed(() => {
 
 const filteredLogs = computed(() => allLogs.value.filter((log) => {
   if (!filter.module) {
+    const msg = String(log.msg || '')
     const isRestaurantLog = log.module === 'restaurant'
       || log.tag === '餐厅'
       || String(log.event || '').startsWith('restaurant_')
+      || msg.includes('gamepb.restaurantpb.')
+      || msg.includes('餐厅未创建')
+      || msg.includes('好友家偷师')
     if (isRestaurantLog)
       return false
   }

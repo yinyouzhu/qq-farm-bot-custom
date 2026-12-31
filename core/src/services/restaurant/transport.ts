@@ -55,7 +55,14 @@ const ROUTES: Record<string, [string, string, string, string]> = {
     activityOperate: ['activitypb.ActivityService', 'Operate', 'RestaurantActivityOperateRequest', 'ActivityOperateReply'],
 };
 
-async function rpc(route: string, input: any = {}, writing = false): Promise<any> {
+const EXPECTED_PROBE_ERRORS: Record<string, readonly number[]> = {
+    enterFriend: [1000020, 1054003, 1005029],
+    studyCandidates: [1054003, 1054105, 1054108],
+    visitorView: [1054003, 1005029, 1000020],
+    dispatchStudy: [1054003, 1054105, 1054108],
+};
+
+async function rpc(route: string, input: any = {}, writing = false, extraOptions: { expectedErrorCodes?: readonly number[] } = {}): Promise<any> {
     const entry = ROUTES[route];
     if (!entry) throw error('RESTAURANT_UNKNOWN_ROUTE', `未知餐厅协议：${route}`);
     const [service, method, requestKey, replyKey] = entry;
@@ -64,9 +71,11 @@ async function rpc(route: string, input: any = {}, writing = false): Promise<any
     if (!requestType || !replyType) throw error('RESTAURANT_PROTO_MISSING', `餐厅协议类型缺失：${method}`);
     const body = requestType.encode(requestType.fromObject(input)).finish();
     const context = getAmbientSendContext();
+    const expectedErrorCodes = extraOptions.expectedErrorCodes ?? EXPECTED_PROBE_ERRORS[route];
     const reply = await network.sendMsgAsync(`gamepb.${service}`, method, body, {
         beforeSend: () => context?.check(`gamepb.${service}`, method) || null,
         onSent: () => { if (writing) context?.onSent(`gamepb.${service}`, method); },
+        ...(expectedErrorCodes ? { expectedErrorCodes } : {}),
     });
     return replyType.decode(reply.body);
 }
