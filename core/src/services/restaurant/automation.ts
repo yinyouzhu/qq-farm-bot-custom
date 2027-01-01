@@ -188,10 +188,10 @@ async function run(options: { canContinue?: () => boolean } = {}): Promise<void>
                         }
                         const researchingCount = mapped.filter((r: any) => r.status === 4 && r.researchEndMs > nowMs).length;
                         if (researchingCount === 0) {
-                            // 多个菜可研发时，优先按菜品等级从高到低排序
+                            // 多个菜可研发时，从等级最低的开始往上研发
                             const researchable = mapped
                                 .filter((r: any) => r.status === 1)
-                                .sort((a: any, b: any) => (toNum(b.level) - toNum(a.level)) || (b.recipeId - a.recipeId));
+                                .sort((a: any, b: any) => (toNum(a.level) - toNum(b.level)) || (a.recipeId - b.recipeId));
                             if (researchable.length > 0) {
                                 const dishCfgList: any[] = (() => {
                                     try { return require(getResourcePath('gameConfig', 'restaurant', 'RSTRestaurantDishConfig.json')); } catch { return []; }
